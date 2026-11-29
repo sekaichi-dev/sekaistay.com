@@ -1,0 +1,102 @@
+// ご紹介フォームの受付処理（検証→照合→保存→メール→Slack）。外部とのやり取りは deps で差し替える。
+
+import {
+  buildReferralBody,
+  buildReferralSlackText,
+  buildReferralSubject,
+  findOwnerMatches,
+  validateReferralSubmission,
+  type ExistingContact,
+  type MatchResult,
+  type ReferralSubmission,
+} from './referral-program.ts'
+
+export const DEFAULT_NOTIFY_EMAIL = 'ryosuke@sekaichi.org'
+export const TEST_NOTIFY_EMAIL = 'tenichi@sekaichi.org'
+/** 送信元。lib/gmail-send.ts の認証アカウント（採用フォームと同じ）。 */
+export const MAIL_FROM = TEST_NOTIFY_EMAIL
+
+export type ReferralDeps = {
+  now: () => Date
+  classifyKind: (name: string, email: string) => 'real' | 'test'
+  loadExisting: () => Promise<ExistingContact[]>
+  insert: (input: {
+    s: ReferralSubmission
+    kind: 'real' | 'test'
+    matchStatus: MatchResult['status']
+    matchDetail: unknown
+  }) => Promise<{ id: string; created_at: string }>
+  sendMail: (msg: { to: string; replyTo: string; replyToName: string; subject: string; text: string }) => Promise<void>
+  postSlack: (text: string) => Promise<{ ok: boolean; error?: string }>
+  env: { notifyEmail?: string; testEmail?: string; sendMode?: string }
+  log: (msg: string) => void
+}
+
+export type ReferralResult = { status: number; body: Record<string, unknown> }
+
+/** 送り先を決める。テスト送信（SEKAI_SEND_MODE=test）か社内のテスト入力なら本番の担当へは送らない。 */
+export function resolveNotifyTarget(kind: 'real' | 'test', env: ReferralDeps['env']): { to: string; slack: boolean } {
+  const testMode = (env.sendMode || '').trim().toLowerCase() === 'test'
+  if (testMode || kind === 'test') return { to: (env.testEmail || '').trim() || TEST_NOTIFY_EMAIL, slack: false }
+  return { to: (env.notifyEmail || '').trim() || DEFAULT_NOTIFY_EMAIL, slack: true }
+}
+
+export async function handleReferralSubmission(
+  body: Record<string, unknown>,
+  deps: ReferralDeps,
+): Promise<ReferralResult> {
+  const parsed = validateReferralSubmission(body)
+  if (!parsed.ok) return { status: 400, body: { error: parsed.error } }
+  const s = parsed.value
+  const kind = deps.classifyKind(s.referrerName, s.referrerEmail)
+  const receivedAt = deps.now()
+
+  let match: MatchResult
+  try {
+    const hits = findOwnerMatches({ email: s.ownerEmail, phone: s.ownerPhone }, await deps.loadExisting())
+    match = hits.length ? { status: 'hit', hits } : { status: 'none' }
+  } catch (err: any) {
+    deps.log(`[referral-program] match lookup failed: ${err?.message || err}`)
+    match = { status: 'error' }
+  }
+
+  let saved: { id: string; created_at: string } | null = null
+  try {
+    saved = await deps.insert({
+      s,
+      kind,
+      matchStatus: match.status,
+      matchDetail: match.status === 'hit' ? match.hits.slice(0, 20) : null,
+    })
+  } catch (err: any) {
+    deps.log(`[referral-program] save failed: ${err?.message || err}`)
+  }
+  const at = saved ? new Date(saved.created_at) : receivedAt
+
+  const target = resolveNotifyTarget(kind, deps.env)
+  let mailed = false
+  try {
+    await deps.sendMail({
+      to: target.to,
+      replyTo: s.referrerEmail,
+      replyToName: s.referrerName,
+      subject: buildReferralSubject(s, match),
+      text: buildReferralBody(s, match, { receivedAt: at, id: saved?.id ?? null, saved: !!saved }),
+    })
+    mailed = true
+  } catch (err: any) {
+    // 受付を取りこぼさないよう識別情報だけログに残す（連絡先はログに出さない）
+    deps.log(`[referral-program] mail failed id=${saved?.id ?? '-'} owner=${s.ownerName}: ${err?.message || err}`)
+  }
+
+  if (target.slack) {
+    const r = await deps.postSlack(buildReferralSlackText(s, match, at)).catch((e: any) => ({ ok: false, error: String(e) }))
+    if (!r.ok) deps.log(`[referral-program] slack failed: ${r.error}`)
+  }
+
+  if (!saved && !mailed) {
+    return { status: 500, body: { error: '送信に失敗しました。時間をおいて再度お試しください。' } }
+  }
+  deps.log(`[referral-program] received id=${saved?.id ?? '-'} kind=${kind} match=${match.status} saved=${!!saved} mailed=${mailed}`)
+  return { status: 200, body: { ok: true } }
+}
