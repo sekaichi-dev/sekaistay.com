@@ -20,6 +20,8 @@ create table if not exists public.referral_program_submissions (
   owner_consent     boolean not null default false,
   match_status      text not null check (match_status in ('none', 'hit', 'error')),
   match_detail      jsonb,
+  -- 担当へメールか Slack のどちらかが届いた時刻。空の行は通知が届かず紹介者に再送を頼んだもの（照合の対象外）
+  notified_at       timestamptz,
   kind              text not null default 'real' check (kind in ('real', 'test')),
   client_ip         text,
   user_agent        text,
