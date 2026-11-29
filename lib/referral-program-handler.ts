@@ -5,6 +5,7 @@ import {
   buildReferralSlackText,
   buildReferralSubject,
   findOwnerMatches,
+  isReferralTestEmail,
   validateReferralSubmission,
   type ExistingContact,
   type MatchResult,
@@ -18,7 +19,6 @@ export const MAIL_FROM = TEST_NOTIFY_EMAIL
 
 export type ReferralDeps = {
   now: () => Date
-  classifyKind: (name: string, email: string) => 'real' | 'test'
   loadExisting: () => Promise<ExistingContact[]>
   insert: (input: {
     s: ReferralSubmission
@@ -34,10 +34,13 @@ export type ReferralDeps = {
 
 export type ReferralResult = { status: number; body: Record<string, unknown> }
 
-/** 送り先を決める。テスト送信（SEKAI_SEND_MODE=test）か社内のテスト入力なら本番の担当へは送らない。 */
+export function isTestSendMode(env: ReferralDeps['env']): boolean {
+  return (env.sendMode || '').trim().toLowerCase() === 'test'
+}
+
+/** 送り先を決める。テスト送信（SEKAI_SEND_MODE=test）かテスト入力なら本番の担当へは送らない。 */
 export function resolveNotifyTarget(kind: 'real' | 'test', env: ReferralDeps['env']): { to: string; slack: boolean } {
-  const testMode = (env.sendMode || '').trim().toLowerCase() === 'test'
-  if (testMode || kind === 'test') return { to: (env.testEmail || '').trim() || TEST_NOTIFY_EMAIL, slack: false }
+  if (isTestSendMode(env) || kind === 'test') return { to: (env.testEmail || '').trim() || TEST_NOTIFY_EMAIL, slack: false }
   return { to: (env.notifyEmail || '').trim() || DEFAULT_NOTIFY_EMAIL, slack: true }
 }
 
@@ -48,7 +51,8 @@ export async function handleReferralSubmission(
   const parsed = validateReferralSubmission(body)
   if (!parsed.ok) return { status: 400, body: { error: parsed.error } }
   const s = parsed.value
-  const kind = deps.classifyKind(s.referrerName, s.referrerEmail)
+  // テスト送信の受付もテストとして保存する（本物の照合対象に混ぜない）
+  const kind: 'real' | 'test' = isTestSendMode(deps.env) || isReferralTestEmail(s.referrerEmail) ? 'test' : 'real'
   const receivedAt = deps.now()
 
   let match: MatchResult
@@ -86,10 +90,11 @@ export async function handleReferralSubmission(
     mailed = true
   } catch (err: any) {
     // 受付を取りこぼさないよう識別情報だけログに残す（連絡先はログに出さない）
-    deps.log(`[referral-program] mail failed id=${saved?.id ?? '-'} owner=${s.ownerName}: ${err?.message || err}`)
+    deps.log(`[referral-program] mail failed id=${saved?.id ?? '-'} saved=${!!saved}: ${err?.message || err}`)
   }
 
-  if (target.slack) {
+  // 保存もメールも失敗した回は 500 を返して再送してもらうので、Slack も出さない（二重通知の防止）
+  if (target.slack && (saved || mailed)) {
     const r = await deps.postSlack(buildReferralSlackText(s, match, at)).catch((e: any) => ({ ok: false, error: String(e) }))
     if (!r.ok) deps.log(`[referral-program] slack failed: ${r.error}`)
   }

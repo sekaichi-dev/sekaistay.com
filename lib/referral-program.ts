@@ -98,6 +98,17 @@ export function validateReferralSubmission(
   return { ok: true, value: v }
 }
 
+/**
+ * このフォームでの「テスト入力」の判定。名前や社員のアドレスでは決めない
+ * （社員が電話で受けたご紹介を代わりに入力することがあり、担当へ届かなくなるため）。
+ * 試し送信は example.com などのテスト用ドメインか .invalid のアドレスで行う。
+ */
+const TEST_EMAIL_DOMAINS = ['example.com', 'example.org', 'example.net', 'test.com']
+export function isReferralTestEmail(email: string): boolean {
+  const domain = normalizeEmail(email).split('@')[1] ?? ''
+  return TEST_EMAIL_DOMAINS.includes(domain) || domain.endsWith('.invalid')
+}
+
 export function labelOf<T extends { value: string; label: string }>(list: readonly T[], value: string): string {
   return list.find((x) => x.value === value)?.label ?? value
 }

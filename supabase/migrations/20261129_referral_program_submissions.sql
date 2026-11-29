@@ -32,6 +32,7 @@ create index if not exists idx_referral_program_owner_email on public.referral_p
 -- 他のテーブルと同じく、サーバー（service_role）だけが読み書きする。
 alter table public.referral_program_submissions enable row level security;
 
+drop policy if exists referral_program_submissions_service_all on public.referral_program_submissions;
 create policy referral_program_submissions_service_all on public.referral_program_submissions
   as permissive for all to service_role
   using (true) with check (true);

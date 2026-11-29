@@ -11,6 +11,7 @@ import {
   type ExistingContact,
 } from './referral-program.ts'
 import { handleReferralSubmission, resolveNotifyTarget, type ReferralDeps } from './referral-program-handler.ts'
+import { isReferralTestEmail } from './referral-program.ts'
 
 const valid = {
   referrerName: '山田 太郎',
@@ -138,7 +139,6 @@ function makeDeps(over: Partial<ReferralDeps> = {}) {
   const calls = { insert: [] as any[], mail: [] as any[], slack: [] as string[], logs: [] as string[] }
   const deps: ReferralDeps = {
     now: () => new Date('2026-12-02T01:30:00Z'),
-    classifyKind: () => 'real',
     loadExisting: async () => existing,
     insert: async (input) => {
       calls.insert.push(input)
@@ -180,8 +180,8 @@ test('宛先は REFERRAL_PROGRAM_NOTIFY_EMAIL で変えられる', async () => {
 test('SEKAI_SEND_MODE=test と社内テスト入力は担当へ送らず、Slack も出さない', async () => {
   assert.deepEqual(resolveNotifyTarget('real', { sendMode: 'test', notifyEmail: 'sales@example.jp' }).slack, false)
   assert.notEqual(resolveNotifyTarget('real', { sendMode: 'test' }).to, 'ryosuke@sekaichi.org')
-  const { deps, calls } = makeDeps({ classifyKind: () => 'test' })
-  await handleReferralSubmission({ ...valid }, deps)
+  const { deps, calls } = makeDeps()
+  await handleReferralSubmission({ ...valid, referrerEmail: 'taro@example.com' }, deps)
   assert.notEqual(calls.mail[0].to, 'ryosuke@sekaichi.org')
   assert.equal(calls.slack.length, 0)
   assert.equal(calls.insert[0].kind, 'test')
@@ -226,4 +226,37 @@ test('入力が不正なら保存も送信もしない', async () => {
   const res = await handleReferralSubmission({ ...valid, ownerConsent: false }, deps)
   assert.equal(res.status, 400)
   assert.equal(calls.insert.length + calls.mail.length + calls.slack.length, 0)
+})
+
+test('テスト送信モードの受付は保存もテスト扱い', async () => {
+  const { deps, calls } = makeDeps({ env: { sendMode: 'test' } })
+  await handleReferralSubmission({ ...valid }, deps)
+  assert.equal(calls.insert[0].kind, 'test')
+  assert.equal(calls.slack.length, 0)
+})
+
+test('名前や社員のアドレスではテスト扱いにしない（代理入力が担当へ届く）', async () => {
+  assert.equal(isReferralTestEmail('ryosuke@sekaichi.org'), false)
+  assert.equal(isReferralTestEmail('x@foo.invalid'), true)
+  const { deps, calls } = makeDeps()
+  await handleReferralSubmission({ ...valid, referrerName: 'Testa 花子', referrerEmail: 'toyo@sekaichi.org' }, deps)
+  assert.equal(calls.insert[0].kind, 'real')
+  assert.equal(calls.mail[0].to, 'ryosuke@sekaichi.org')
+  assert.equal(calls.slack.length, 1)
+})
+
+test('保存もメールも失敗した回は Slack を出さない', async () => {
+  const { deps, calls } = makeDeps({
+    insert: async () => { throw new Error('x') },
+    sendMail: async () => { throw new Error('y') },
+  })
+  await handleReferralSubmission({ ...valid }, deps)
+  assert.equal(calls.slack.length, 0)
+})
+
+test('メール失敗のログにオーナー様の氏名・連絡先を出さない', async () => {
+  const { deps, calls } = makeDeps({ sendMail: async () => { throw new Error('token') } })
+  await handleReferralSubmission({ ...valid }, deps)
+  const log = calls.logs.join('\n')
+  assert.ok(!log.includes('鈴木') && !log.includes('080-1111-2222'))
 })

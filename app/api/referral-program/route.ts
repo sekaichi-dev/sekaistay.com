@@ -6,7 +6,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { handleReferralSubmission, MAIL_FROM } from '@/lib/referral-program-handler'
 import { insertReferralSubmission, loadExistingContacts } from '@/lib/referral-program-store'
-import { classifyKind } from '@/lib/test-classifier'
 import { sendGmail } from '@/lib/gmail-send'
 import { postToSlack } from '@/lib/slack-notify'
 
@@ -57,11 +56,13 @@ export async function POST(req: NextRequest) {
   }
 
   // 見えない項目（bot だけが埋める）。入っていたら静かに捨てる。
+  // Vercel が付ける x-real-ip を優先する（x-forwarded-for の先頭は送り手が偽れる）
+  const ip = req.headers.get('x-real-ip')?.trim() || (req.headers.get('x-forwarded-for') || '').split(',').pop()?.trim() || 'unknown'
   if (typeof body.website === 'string' && body.website.trim()) {
+    console.warn(`[referral-program] honeypot drop ip=${ip}`)
     return NextResponse.json({ ok: true })
   }
 
-  const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'unknown'
   if (!checkRate(ip)) {
     return NextResponse.json({ error: '送信が続いています。しばらく時間をおいてからお試しください。' }, { status: 429 })
   }
@@ -69,17 +70,18 @@ export async function POST(req: NextRequest) {
 
   const result = await handleReferralSubmission(body, {
     now: () => new Date(),
-    classifyKind,
     loadExisting: loadExistingContacts,
     insert: (input) => insertReferralSubmission({ ...input, clientIp: ip, userAgent }),
     sendMail: async (m) => {
       await sendGmail({ ...m, from: MAIL_FROM, fromName: 'SEKAI STAY ご紹介フォーム' })
     },
-    postSlack: (text) =>
-      postToSlack((process.env.SLACK_REFERRAL_CHANNEL_ID || '').trim(), {
-        text,
-        blocks: [{ type: 'section', text: { type: 'mrkdwn', text } }],
-      }),
+    postSlack: async (text) => {
+      const channel = (process.env.SLACK_REFERRAL_CHANNEL_ID || '').trim()
+      if (!channel || !(process.env.SLACK_BOT_TOKEN || '').trim()) {
+        return { ok: false, error: 'SLACK_REFERRAL_CHANNEL_ID / SLACK_BOT_TOKEN not configured' }
+      }
+      return postToSlack(channel, { text, blocks: [{ type: 'section', text: { type: 'mrkdwn', text } }] })
+    },
     env: {
       notifyEmail: process.env.REFERRAL_PROGRAM_NOTIFY_EMAIL,
       testEmail: process.env.REFERRAL_PROGRAM_TEST_EMAIL,
