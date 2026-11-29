@@ -42,10 +42,10 @@ export async function insertReferralSubmission(input: {
   return data as { id: string; created_at: string };
 }
 
-export async function markReferralNotified(id: string): Promise<void> {
+export async function markReferralNotifyFailed(id: string): Promise<void> {
   const { error } = await getSupabaseAdmin()
     .from("referral_program_submissions")
-    .update({ notified_at: new Date().toISOString() })
+    .update({ notify_failed_at: new Date().toISOString() })
     .eq("id", id);
   if (error) throw new Error(`referral_program_submissions update failed: ${error.message}`);
 }
@@ -72,7 +72,7 @@ export async function loadExistingContacts(): Promise<ExistingContact[]> {
   const [leads, refs] = await Promise.all([
     fetchAll<LeadRow>("lead_submissions", "id, created_at, name, email, phone", (q) => q.eq("kind", "real")),
     fetchAll<RefRow>("referral_program_submissions", "id, created_at, owner_name, owner_email, owner_phone", (q) =>
-      q.eq("kind", "real").not("notified_at", "is", null),
+      q.eq("kind", "real").is("notify_failed_at", null),
     ),
   ]);
   return [

@@ -20,13 +20,15 @@ create table if not exists public.referral_program_submissions (
   owner_consent     boolean not null default false,
   match_status      text not null check (match_status in ('none', 'hit', 'error')),
   match_detail      jsonb,
-  -- 担当へメールか Slack のどちらかが届いた時刻。空の行は通知が届かず紹介者に再送を頼んだもの（照合の対象外）
-  notified_at       timestamptz,
+  -- 担当へメールも Slack も届かず、紹介者に再送を頼んだ時刻（この行は照合の対象外）
+  notify_failed_at  timestamptz,
   kind              text not null default 'real' check (kind in ('real', 'test')),
   client_ip         text,
   user_agent        text,
   constraint referral_program_owner_contact check (owner_phone is not null or owner_email is not null)
 );
+
+alter table public.referral_program_submissions add column if not exists notify_failed_at timestamptz;
 
 create index if not exists idx_referral_program_created_at on public.referral_program_submissions (created_at desc);
 create index if not exists idx_referral_program_owner_email on public.referral_program_submissions (lower(owner_email));

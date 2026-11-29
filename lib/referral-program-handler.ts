@@ -26,7 +26,7 @@ export type ReferralDeps = {
     matchStatus: MatchResult['status']
     matchDetail: unknown
   }) => Promise<{ id: string; created_at: string }>
-  markNotified: (id: string) => Promise<void>
+  markNotifyFailed: (id: string) => Promise<void>
   sendMail: (msg: { to: string; replyTo: string; replyToName: string; subject: string; text: string }) => Promise<void>
   postSlack: (text: string) => Promise<{ ok: boolean; error?: string }>
   env: { notifyEmail?: string; testEmail?: string; sendMode?: string }
@@ -102,14 +102,14 @@ export async function handleReferralSubmission(
   }
 
   // 担当にメールか Slack のどちらかが届いたときだけ成功。どちらも届かなければ再送してもらう
-  // （保存だけできても誰も気づかない）。保存した行は通知が届いた印を付け、印の無い行は照合に使わない。
-  const notified = mailed || slacked
-  if (!notified) {
+  // （保存だけできても誰も気づかない）。届かなかった行には印を付けて、再送分の照合で自分自身に一致させない。
+  // 印付けに失敗しても「一致あり」と多めに出るだけで、見落とす側には倒れない。
+  if (!mailed && !slacked) {
     deps.log(`[referral-program] not delivered to staff id=${saved?.id ?? '-'} saved=${!!saved}`)
+    if (saved) {
+      await deps.markNotifyFailed(saved.id).catch((e: any) => deps.log(`[referral-program] mark failed id=${saved?.id}: ${e?.message || e}`))
+    }
     return { status: 500, body: { error: '送信に失敗しました。時間をおいて再度お試しください。' } }
-  }
-  if (saved) {
-    await deps.markNotified(saved.id).catch((e: any) => deps.log(`[referral-program] mark notified failed id=${saved?.id}: ${e?.message || e}`))
   }
   deps.log(`[referral-program] received id=${saved?.id ?? '-'} kind=${kind} match=${match.status} saved=${!!saved} mailed=${mailed} slacked=${slacked}`)
   return { status: 200, body: { ok: true } }

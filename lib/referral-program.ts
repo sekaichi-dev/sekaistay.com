@@ -223,9 +223,11 @@ export function buildReferralSlackText(raw: ReferralSubmission, m: MatchResult, 
   return [
     `*🤝 ご紹介フォーム: ${s.ownerName} 様*（ご紹介者: ${s.referrerName} 様${s.referrerCompany ? `／${s.referrerCompany}` : ''}）`,
     `*受付:* ${formatJst(receivedAt)}`,
+    `*ご紹介者様:* ${labelOf(REFERRER_TYPES, s.referrerType)} / ${s.referrerEmail} / ${s.referrerPhone}`,
     `*オーナー様:* ${s.ownerPhone || '電話なし'} / ${s.ownerEmail || 'メールなし'} / ${s.ownerLocation || '所在地未記入'} / ${labelOf(OWNER_STATUSES, s.ownerStatus)}`,
     `*既存の接点:* ${match[0]}`,
     ...match.slice(1),
-    '詳細は担当あてのメールで送っています。',
+    ...(s.note ? [`*補足:* ${s.note}`] : []),
+    '同じ内容を担当あてのメールでも送っています（メールが届いていなければこの投稿が受付の記録です）。',
   ].join('\n')
 }

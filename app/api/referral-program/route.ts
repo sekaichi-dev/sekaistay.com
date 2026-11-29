@@ -5,7 +5,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { handleReferralSubmission, MAIL_FROM } from '@/lib/referral-program-handler'
-import { insertReferralSubmission, loadExistingContacts, markReferralNotified } from '@/lib/referral-program-store'
+import { insertReferralSubmission, loadExistingContacts, markReferralNotifyFailed } from '@/lib/referral-program-store'
 import { sendGmail } from '@/lib/gmail-send'
 import { postToSlack } from '@/lib/slack-notify'
 
@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
     now: () => new Date(),
     loadExisting: loadExistingContacts,
     insert: (input) => insertReferralSubmission({ ...input, clientIp: ip, userAgent }),
-    markNotified: markReferralNotified,
+    markNotifyFailed: markReferralNotifyFailed,
     sendMail: async (m) => {
       await sendGmail({ ...m, from: MAIL_FROM, fromName: 'SEKAI STAY ご紹介フォーム' })
     },

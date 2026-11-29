@@ -136,7 +136,7 @@ test('Slack 本文はメンションやリンクとして解釈されない', ()
 
 // ── 受付処理（保存・送信） ──
 function makeDeps(over: Partial<ReferralDeps> = {}) {
-  const calls = { insert: [] as any[], mail: [] as any[], slack: [] as string[], logs: [] as string[], marked: [] as string[] }
+  const calls = { insert: [] as any[], mail: [] as any[], slack: [] as string[], logs: [] as string[], failed: [] as string[] }
   const deps: ReferralDeps = {
     now: () => new Date('2026-12-02T01:30:00Z'),
     loadExisting: async () => existing,
@@ -144,8 +144,8 @@ function makeDeps(over: Partial<ReferralDeps> = {}) {
       calls.insert.push(input)
       return { id: 'row-1', created_at: '2026-12-02T01:30:05Z' }
     },
-    markNotified: async (id) => {
-      calls.marked.push(id)
+    markNotifyFailed: async (id) => {
+      calls.failed.push(id)
     },
     sendMail: async (m) => {
       calls.mail.push(m)
@@ -205,10 +205,12 @@ test('保存に失敗してもメールが届けば成功扱い（本文に保�
   assert.match(calls.mail[0].text, /保存に失敗しました/)
 })
 
-test('メールが失敗しても Slack が届けば成功扱い（通知済みの印を付ける）', async () => {
+test('メールが失敗しても Slack が届けば成功扱い（Slack に紹介者の連絡先も載る）', async () => {
   const { deps, calls } = makeDeps({ sendMail: async () => { throw new Error('token') } })
   assert.equal((await handleReferralSubmission({ ...valid }, deps)).status, 200)
-  assert.deepEqual(calls.marked, ['row-1'])
+  assert.equal(calls.failed.length, 0)
+  assert.match(calls.slack[0], /taro@example\.jp/)
+  assert.match(calls.slack[0], /090-1234-5678/)
 })
 
 test('保存できてもメールも Slack も届かなければ 500（再送してもらう・印は付けない）', async () => {
@@ -218,7 +220,7 @@ test('保存できてもメールも Slack も届かなければ 500（再送し
   })
   assert.equal((await handleReferralSubmission({ ...valid }, deps)).status, 500)
   assert.equal(calls.insert.length, 1)
-  assert.equal(calls.marked.length, 0)
+  assert.deepEqual(calls.failed, ['row-1'])
 })
 
 test('テスト送信でメールが届かなければ 500（Slack は出さないので）', async () => {
@@ -226,9 +228,13 @@ test('テスト送信でメールが届かなければ 500（Slack は出さな�
   assert.equal((await handleReferralSubmission({ ...valid }, deps)).status, 500)
 })
 
-test('通知済みの印付けに失敗しても受付は成功のまま', async () => {
-  const { deps } = makeDeps({ markNotified: async () => { throw new Error('db') } })
-  assert.equal((await handleReferralSubmission({ ...valid }, deps)).status, 200)
+test('届かなかった印の付与に失敗しても 500 を返す（落ちない）', async () => {
+  const { deps } = makeDeps({
+    sendMail: async () => { throw new Error('token') },
+    postSlack: async () => ({ ok: false, error: 'x' }),
+    markNotifyFailed: async () => { throw new Error('db') },
+  })
+  assert.equal((await handleReferralSubmission({ ...valid }, deps)).status, 500)
 })
 
 test('保存に失敗しても Slack だけ届けば成功扱い', async () => {
