@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, FormEvent } from 'react'
+import { useEffect, useState, FormEvent } from 'react'
 import Header from '@/components/Header'
 import Footer from '@/components/Footer'
 import { OWNER_STATUSES, REFERRAL_LIMITS, REFERRER_TYPES } from '@/lib/referral-program'
@@ -30,6 +30,11 @@ export default function ReferralProgramPage() {
   const [error, setError] = useState('')
   const [referrerType, setReferrerType] = useState('')
   const [ownerStatus, setOwnerStatus] = useState('')
+
+  // 完了画面に切り替わってページが短くなった後でスクロールする（先に動かすとフッターまで飛ぶ）
+  useEffect(() => {
+    if (done) document.getElementById('referral-form')?.scrollIntoView({ block: 'start' })
+  }, [done])
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -63,7 +68,6 @@ export default function ReferralProgramPage() {
       })
       if (res.ok) {
         setDone(true)
-        document.getElementById('referral-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
         return
       }
       const body = await res.json().catch(() => ({}))
@@ -160,8 +164,8 @@ export default function ReferralProgramPage() {
                     </Field>
                   </fieldset>
 
-                  <fieldset className="space-y-6 border-t border-rule pt-8">
-                    <legend className="mb-2 text-[1.0625rem] font-bold text-ink">ご紹介いただくオーナー様の情報</legend>
+                  <fieldset className="space-y-6">
+                    <legend className="mb-2 w-full border-t border-rule pt-8 text-[1.0625rem] font-bold text-ink">ご紹介いただくオーナー様の情報</legend>
                     <Field label="お名前" required>
                       <input type="text" name="ownerName" required maxLength={REFERRAL_LIMITS.name} className={inputCls} placeholder="鈴木 花子" />
                     </Field>
