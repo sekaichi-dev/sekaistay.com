@@ -3,7 +3,7 @@
 import { useEffect, useState, FormEvent } from 'react'
 import Header from '@/components/Header'
 import Footer from '@/components/Footer'
-import { OWNER_STATUSES, REFERRAL_LIMITS, REFERRER_TYPES } from '@/lib/referral-program'
+import { OWNER_STATUSES, REFERRAL_LIMITS, REFERRER_TYPES, validateReferralSubmission } from '@/lib/referral-program'
 
 const inputCls =
   'w-full rounded-md border border-rule bg-paper px-4 py-3 text-[15px] text-ink outline-none transition placeholder:text-ink/40 focus:border-sekai-teal'
@@ -42,8 +42,25 @@ export default function ReferralProgramPage() {
     setError('')
     const data = new FormData(e.currentTarget)
     const v = (k: string) => String(data.get(k) || '').trim()
-    if (!v('ownerPhone') && !v('ownerEmail')) {
-      setError('オーナー様の電話番号かメールアドレスのどちらかを入力してください。')
+    const payload = {
+      referrerName: v('referrerName'),
+      referrerCompany: v('referrerCompany'),
+      referrerType,
+      referrerEmail: v('referrerEmail'),
+      referrerPhone: v('referrerPhone'),
+      ownerName: v('ownerName'),
+      ownerPhone: v('ownerPhone'),
+      ownerEmail: v('ownerEmail'),
+      ownerLocation: v('ownerLocation'),
+      ownerStatus,
+      note: v('note'),
+      ownerConsent: data.get('ownerConsent') === 'on',
+      website: v('website'),
+    }
+    // ブラウザ任せの入力チェックは、見えない選択肢で案内が出ず無反応に見える（iPhone）。サーバーと同じ判定をここで行い、ボタンの上に出す
+    const checked = validateReferralSubmission(payload)
+    if (!checked.ok) {
+      setError(checked.error)
       return
     }
     setSubmitting(true)
@@ -51,21 +68,7 @@ export default function ReferralProgramPage() {
       const res = await fetch('/api/referral-program', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          referrerName: v('referrerName'),
-          referrerCompany: v('referrerCompany'),
-          referrerType,
-          referrerEmail: v('referrerEmail'),
-          referrerPhone: v('referrerPhone'),
-          ownerName: v('ownerName'),
-          ownerPhone: v('ownerPhone'),
-          ownerEmail: v('ownerEmail'),
-          ownerLocation: v('ownerLocation'),
-          ownerStatus,
-          note: v('note'),
-          ownerConsent: data.get('ownerConsent') === 'on',
-          website: v('website'),
-        }),
+        body: JSON.stringify(payload),
       })
       if (res.ok) {
         setDone(true)
@@ -124,13 +127,7 @@ export default function ReferralProgramPage() {
                 <h2 className="label-giant text-[clamp(2.5rem,6vw,4.375rem)] text-ink">FORM</h2>
                 <p className="mt-2 text-[clamp(1.125rem,1.8vw,1.375rem)] font-bold text-ink">ご紹介フォーム</p>
 
-                {error && (
-                  <div role="alert" className="mt-8 rounded-md border border-rule bg-paper px-4 py-3 text-[14px] text-ink">
-                    {error}
-                  </div>
-                )}
-
-                <form onSubmit={handleSubmit} className="mt-10 space-y-10 rounded-lg border border-rule bg-paper p-6 sm:p-10">
+                <form onSubmit={handleSubmit} noValidate className="mt-10 space-y-10 rounded-lg border border-rule bg-paper p-6 sm:p-10">
                   {/* 見えない項目（bot 対策）。人は触れない */}
                   <div aria-hidden className="absolute -left-[9999px] h-0 w-0 overflow-hidden">
                     <label>
@@ -211,6 +208,11 @@ export default function ReferralProgramPage() {
                   </div>
 
                   <div className="space-y-3">
+                    {error && (
+                      <div role="alert" className="rounded-md border border-red-300 bg-red-50 px-4 py-3 text-[14px] font-bold text-red-700">
+                        {error}
+                      </div>
+                    )}
                     <button
                       type="submit"
                       disabled={submitting}
