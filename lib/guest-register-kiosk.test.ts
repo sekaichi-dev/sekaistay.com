@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 
 const { isKioskProperty, resolveLockedProperty } = await import("./guest-register-kiosk.ts");
 
-test("isKioskProperty: T422 だけ", () => {
+test("isKioskProperty: T422 と ARCBLISS 太宰府口の 5 室だけ", () => {
   assert.equal(isKioskProperty("T422"), true);
+  for (const id of ["363080", "363081", "363082", "363083", "363084"]) assert.equal(isKioskProperty(id), true);
+  assert.equal(isKioskProperty("363085"), false);
   assert.equal(isKioskProperty("t422"), false);
   assert.equal(isKioskProperty("351180"), false);
   assert.equal(isKioskProperty(""), false);
