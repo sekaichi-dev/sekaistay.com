@@ -35,6 +35,8 @@ export interface GuestForm {
   age: string;
   prevStay: string;
   nextDest: string;
+  /** 生年月日 yyyy-mm-dd（追加の事前ヒアリング対象物件だけ使う） */
+  birthDate: string;
 }
 
 export const emptyGuest = (isChild = false): GuestForm => ({
@@ -43,7 +45,7 @@ export const emptyGuest = (isChild = false): GuestForm => ({
   photoFileId: "", photoName: "", photoMethod: "", photoAgeSec: -1,
   facePhotoFileId: "", facePhotoName: "", facePhotoMethod: "", facePhotoAgeSec: -1,
   idPhotoFileId: "", idPhotoName: "", idPhotoMethod: "", idPhotoAgeSec: -1,
-  gender: "", age: "", prevStay: "", nextDest: "",
+  gender: "", age: "", prevStay: "", nextDest: "", birthDate: "",
 });
 
 /** 玄関の共有端末モードでは、国内に住所がある宿泊者に身分証の写真を求める（国外居住は旅券で足りる・サーバーの needsIdPhoto と同じ条件） */

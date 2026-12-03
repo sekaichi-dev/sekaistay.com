@@ -17,7 +17,7 @@ test("hasEnteredData: どの項目を 1 つ入れても「入力あり」（初�
     sameContact: true, passportNo: "a", photoFileId: "x", photoName: "x", photoMethod: "camera", photoAgeSec: 3,
     facePhotoFileId: "x", facePhotoName: "x", facePhotoMethod: "file", facePhotoAgeSec: 3,
     idPhotoFileId: "x", idPhotoName: "x", idPhotoMethod: "camera", idPhotoAgeSec: 3,
-    gender: "男", age: "30", prevStay: "a", nextDest: "a",
+    gender: "男", age: "30", prevStay: "a", nextDest: "a", birthDate: "1990-01-01",
   };
   const keys = Object.keys(emptyGuest()).filter((k) => k !== "isChild");
   // 宿泊者カードの項目を足したら、この表にも足すまで落ちる（足し忘れ＝初期化と判定の漏れ）

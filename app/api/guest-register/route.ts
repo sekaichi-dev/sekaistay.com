@@ -5,6 +5,7 @@ import {
   fetchProperties, sanitizeFilePart, StagedPhotoError,
 } from "@/lib/guest-register";
 import { allowedOrigin, getClientIp, makeRateLimiter } from "@/lib/guest-register-request";
+import { isExtraPrecheckinProperty, validatePrecheckin } from "@/lib/guest-register-precheckin";
 
 // 写真はここには来ない。ブラウザが /photo-session の URL へ直接置いた Drive ファイル ID だけを受け取り、
 // 検証して名簿フォルダへ移す（送信本体は小さな JSON なので Vercel の 4.5MB 上限に当たらない）。
@@ -61,6 +62,12 @@ export async function POST(req: NextRequest) {
 
   const guestError = validateGuests(input, property.type);
   if (guestError) return NextResponse.json({ error: guestError }, { status: 400 });
+
+  // 追加の事前ヒアリング対象物件（オーナー様の出迎え用）は生年月日・性別・職業・到着時刻・駐車場・宿泊目的も必須
+  if (isExtraPrecheckinProperty(property.id)) {
+    const precheckinError = validatePrecheckin(input);
+    if (precheckinError) return NextResponse.json({ error: precheckinError }, { status: 400 });
+  }
 
   const photoError = validatePhotos(input);
   if (photoError) return NextResponse.json({ error: photoError }, { status: 400 });
