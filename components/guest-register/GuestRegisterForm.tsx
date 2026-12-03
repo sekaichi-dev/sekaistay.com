@@ -21,6 +21,9 @@ import { compressImage, readIntoMemory, reportFailure, uploadPhoto } from "./pho
 import StaffPreviewBanner from "@/components/StaffPreviewBanner";
 import { isStaffPreview } from "@/lib/staff-preview";
 import { isKioskProperty, resolveLockedProperty } from "@/lib/guest-register-kiosk";
+import {
+  blankPrecheckin, isExtraPrecheckinProperty, PARKING_VALUES, PURPOSE_VALUES, type Parking, type PrecheckinInput, type Purpose,
+} from "@/lib/guest-register-precheckin";
 import { blankRegisterFields, emptyGuest, hasEnteredData, kioskIdleTick, needsKioskIdPhoto, photoAgeSec, type GuestForm } from "@/lib/guest-register-form-state";
 
 const MAX_GUESTS = 8;
@@ -116,6 +119,25 @@ const T = {
     gender: "性別",
     genderOptions: ["", "男", "女", "その他"],
     genderLabels: ["選択しない", "男", "女", "その他"],
+    genderPh: "選択してください",
+    birthDate: "生年月日",
+    preTitle: "ご到着前の確認事項",
+    preLede: "オーナー様がお出迎えのためにお伺いしています。ご予約ごとに 1 回ご回答ください。",
+    parking: "駐車場のご利用",
+    parkingLabels: ["あり", "なし"],
+    carModel: "車種",
+    carModelPh: "例: トヨタ プリウス（白）",
+    purpose: "宿泊目的",
+    purposePh: "選択してください",
+    purposeLabels: ["観光・レジャー", "ビジネス", "帰省・知人訪問", "その他"],
+    purposeOther: "宿泊目的（その他の内容）",
+    purposeOtherPh: "例: 結婚式への参列",
+    errBirthDate: (w: string) => `${w}: 生年月日を入力してください`,
+    errGender: (w: string) => `${w}: 性別を選択してください`,
+    errParking: "駐車場のご利用を選択してください",
+    errCarModel: "車種を入力してください",
+    errPurpose: "宿泊目的を選択してください",
+    errPurposeOther: "宿泊目的（その他）の内容を入力してください",
     age: "年齢",
     prevStay: "前泊地",
     prevStayPh: "例: 自宅、東京都内ホテル",
@@ -227,6 +249,25 @@ const T = {
     gender: "Gender",
     genderOptions: ["", "男", "女", "その他"],
     genderLabels: ["Prefer not to say", "Male", "Female", "Other"],
+    genderPh: "Please select",
+    birthDate: "Date of birth",
+    preTitle: "Before your arrival",
+    preLede: "The owner will welcome you in person and asks for the following. Please answer once per booking.",
+    parking: "Will you use the parking?",
+    parkingLabels: ["Yes", "No"],
+    carModel: "Car model",
+    carModelPh: "e.g. Toyota Prius (white)",
+    purpose: "Purpose of stay",
+    purposePh: "Please select",
+    purposeLabels: ["Sightseeing / Leisure", "Business", "Visiting family / friends", "Other"],
+    purposeOther: "Purpose of stay (other)",
+    purposeOtherPh: "e.g. Attending a wedding",
+    errBirthDate: (w: string) => `${w}: please enter the date of birth`,
+    errGender: (w: string) => `${w}: please select the gender`,
+    errParking: "Please tell us whether you will use the parking",
+    errCarModel: "Please enter the car model",
+    errPurpose: "Please select the purpose of your stay",
+    errPurposeOther: "Please describe the purpose of your stay",
     age: "Age",
     prevStay: "Previous place of stay",
     prevStayPh: "e.g. Home, hotel in Tokyo",
@@ -285,6 +326,8 @@ export default function GuestRegisterForm() {
   const [checkoutTime, setCheckoutTime] = useState("");
   const [guests, setGuests] = useState<GuestForm[]>([emptyGuest()]);
   const [bookingRef, setBookingRef] = useState("");
+  // 追加の事前ヒアリング（対象物件だけ・予約ごとに 1 回）
+  const [pre, setPre] = useState<PrecheckinInput>(blankPrecheckin());
   const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -358,6 +401,9 @@ export default function GuestRegisterForm() {
   // 玄関の共有端末で使う物件: カメラ撮影のみ・自動補完なし・送信後に空へ戻す・条例の記載事項を必須に
   const kiosk = isKioskProperty(property?.id);
   const ac = kiosk ? "off" : undefined;
+  // オーナー様が出迎えのために事前ヒアリングを求める物件: 生年月日・性別・職業・到着時刻・駐車場・宿泊目的を必須に
+  const extra = isExtraPrecheckinProperty(property?.id);
+  const showOccupation = property?.type === "民泊" || extra;
 
   // 共有端末では完了画面を一定時間で閉じて最初の画面に戻す（次の人に受付 ID や前の人の気配を残さない）
   useEffect(() => {
@@ -469,7 +515,7 @@ export default function GuestRegisterForm() {
   function validate(): string | null {
     if (!property) return t.errProperty;
     if (nights < 1 || nights > 90) return t.errDates;
-    if (kiosk && !checkinTime) return t.errCheckinTime;
+    if ((kiosk || extra) && !checkinTime) return t.errCheckinTime;
     if (kiosk && !checkoutTime) return t.errCheckoutTime;
     for (let i = 0; i < guests.length; i++) {
       const g = guests[i];
@@ -478,7 +524,9 @@ export default function GuestRegisterForm() {
       if (g.jaResident === null) return t.errResidence(who);
       if (!g.nationality) return t.errNationality(who);
       if (!(i > 0 && g.sameAddress) && !g.address.trim()) return t.errAddress(who);
-      if (property.type === "民泊" && !g.occupation.trim()) return t.errOccupation(who);
+      if (extra && !g.birthDate) return t.errBirthDate(who);
+      if (extra && !g.gender) return t.errGender(who);
+      if (showOccupation && !g.occupation.trim()) return t.errOccupation(who);
       if (!(i > 0 && g.sameContact) && !g.contact.trim()) return t.errContact(who);
       if (!g.facePhotoFileId) return t.errFacePhoto(who);
       if (needsKioskIdPhoto(kiosk, g) && !g.idPhotoFileId) return t.errIdPhoto(who);
@@ -491,6 +539,12 @@ export default function GuestRegisterForm() {
         if (!g.passportNo.trim()) return t.errPassportNo(who);
         if (!g.photoFileId) return t.errPhoto(who);
       }
+    }
+    if (extra) {
+      if (!pre.parking) return t.errParking;
+      if (pre.parking === "あり" && !pre.carModel.trim()) return t.errCarModel;
+      if (!pre.purpose) return t.errPurpose;
+      if (pre.purpose === "その他" && !pre.purposeOther.trim()) return t.errPurposeOther;
     }
     if (!consent) return t.errConsent;
     return null;
@@ -538,7 +592,9 @@ export default function GuestRegisterForm() {
           idPhotoFileId: needsKioskIdPhoto(kiosk, g) ? g.idPhotoFileId : "",
           idPhotoMethod: needsKioskIdPhoto(kiosk, g) ? g.idPhotoMethod : "",
           idPhotoAgeSec: needsKioskIdPhoto(kiosk, g) ? g.idPhotoAgeSec : -1,
+          ...(extra ? { birthDate: g.birthDate } : {}),
         })),
+        ...(extra ? { precheckin: pre } : {}),
         // 画面をどう開いたか（?p= で施設が固定 / 一覧から選択）。名簿の W 列に残す記録（申告であって証明ではない）
         entry: lockedProperty ? "fixed-url" : "list",
       };
@@ -581,6 +637,7 @@ export default function GuestRegisterForm() {
     setCheckout(blank.checkout);
     setCheckinTime(blank.checkinTime);
     setCheckoutTime(blank.checkoutTime);
+    setPre(blankPrecheckin());
     setIdleWarn(0);
     setFormEpoch((n) => n + 1);
     resetEpochRef.current += 1;
@@ -750,7 +807,7 @@ export default function GuestRegisterForm() {
                     <input id="gr-checkin" type="date" value={checkin} onChange={(e) => setCheckin(e.target.value)} className={dateTimeCls} />
                   </div>
                   <div>
-                    <label htmlFor="gr-checkin-time" className={labelCls}>{t.checkinTime}{kiosk ? requiredMark : <span className="whitespace-nowrap font-normal text-switch-gray-mid">{t.timeOptional}</span>}</label>
+                    <label htmlFor="gr-checkin-time" className={labelCls}>{t.checkinTime}{kiosk || extra ? requiredMark : <span className="whitespace-nowrap font-normal text-switch-gray-mid">{t.timeOptional}</span>}</label>
                     <input id="gr-checkin-time" type="time" value={checkinTime} onChange={(e) => setCheckinTime(e.target.value)} className={dateTimeCls} />
                   </div>
                 </div>
@@ -862,14 +919,14 @@ export default function GuestRegisterForm() {
                       </div>
 
                       <div className="grid sm:grid-cols-2 gap-4">
-                        {property?.type === "民泊" && (
+                        {showOccupation && (
                           <div>
                             <label className={labelCls}>{t.occupation}{requiredMark}</label>
                             <input type="text" autoComplete={ac} autoCorrect={ac} spellCheck={kiosk ? false : undefined} value={g.occupation} maxLength={100} placeholder={t.occupationPh}
                               onChange={(e) => updateGuest(i, { occupation: e.target.value })} className={inputCls} />
                           </div>
                         )}
-                        <div className={property?.type === "民泊" ? "" : "sm:col-span-2"}>
+                        <div className={showOccupation ? "" : "sm:col-span-2"}>
                           <div className="flex items-center justify-between mb-1.5">
                             <label className="text-[13px] font-semibold text-switch-charcoal">{t.contact}{requiredMark}</label>
                             {i > 0 && (
@@ -1002,10 +1059,74 @@ export default function GuestRegisterForm() {
                       </div>
                       )}
 
+                      {extra && (
+                        <div className="grid grid-cols-2 gap-3 sm:gap-4 items-end [&>*]:min-w-0">
+                          <div>
+                            <label htmlFor={`gr-birth-${i}`} className={labelCls}>{t.birthDate}{requiredMark}</label>
+                            <input id={`gr-birth-${i}`} type="date" value={g.birthDate} min="1900-01-01" max={new Date().toISOString().slice(0, 10)}
+                              onChange={(e) => updateGuest(i, { birthDate: e.target.value })} className={dateTimeCls} />
+                          </div>
+                          <div>
+                            <label htmlFor={`gr-gender-${i}`} className={labelCls}>{t.gender}{requiredMark}</label>
+                            <select id={`gr-gender-${i}`} value={g.gender} onChange={(e) => updateGuest(i, { gender: e.target.value })} className={inputCls}>
+                              <option value="">{t.genderPh}</option>
+                              {t.genderOptions.map((v, gi) => v && (
+                                <option key={gi} value={v}>{t.genderLabels[gi]}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      )}
+
+                      {extra && i === 0 && (
+                        <div data-testid="gr-precheckin" className="rounded-switch-md border border-switch-teal/40 bg-switch-teal-tint/30 px-4 py-4 space-y-4">
+                          <div>
+                            <p className="text-[13px] font-semibold text-switch-charcoal">{t.preTitle}</p>
+                            <p className="mt-1 text-[12px] text-switch-gray-mid leading-[1.7]">{t.preLede}</p>
+                          </div>
+                          <div>
+                            <label className={labelCls}>{t.parking}{requiredMark}</label>
+                            <div className="grid grid-cols-2 gap-2">
+                              {PARKING_VALUES.map((v, pi) => (
+                                <label key={v} className="flex items-center gap-2.5 rounded-switch-md border border-switch-stone-border bg-white px-3.5 py-2.5 cursor-pointer has-[:checked]:border-switch-teal has-[:checked]:bg-switch-teal-tint/40 transition-colors">
+                                  <input type="radio" name="gr-parking" checked={pre.parking === v}
+                                    onChange={() => setPre((p) => ({ ...p, parking: v as Parking }))} className="accent-[#167B81]" />
+                                  <span className="text-[13px] text-switch-charcoal">{t.parkingLabels[pi]}</span>
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+                          {pre.parking === "あり" && (
+                            <div>
+                              <label htmlFor="gr-car-model" className={labelCls}>{t.carModel}{requiredMark}</label>
+                              <input id="gr-car-model" type="text" value={pre.carModel} maxLength={100} placeholder={t.carModelPh}
+                                onChange={(e) => setPre((p) => ({ ...p, carModel: e.target.value }))} className={inputCls} />
+                            </div>
+                          )}
+                          <div>
+                            <label htmlFor="gr-purpose" className={labelCls}>{t.purpose}{requiredMark}</label>
+                            <select id="gr-purpose" value={pre.purpose} onChange={(e) => setPre((p) => ({ ...p, purpose: e.target.value as Purpose }))} className={inputCls}>
+                              <option value="">{t.purposePh}</option>
+                              {PURPOSE_VALUES.map((v, pi) => (
+                                <option key={v} value={v}>{t.purposeLabels[pi]}</option>
+                              ))}
+                            </select>
+                          </div>
+                          {pre.purpose === "その他" && (
+                            <div>
+                              <label htmlFor="gr-purpose-other" className={labelCls}>{t.purposeOther}{requiredMark}</label>
+                              <input id="gr-purpose-other" type="text" value={pre.purposeOther} maxLength={100} placeholder={t.purposeOtherPh}
+                                onChange={(e) => setPre((p) => ({ ...p, purposeOther: e.target.value }))} className={inputCls} />
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       {property?.type === "旅館業" && (
                         <details open={kiosk || undefined} className="rounded-switch-md border border-switch-gray-pale bg-switch-stone-01 px-4 py-3">
                           <summary className="-my-3 py-3 text-[13px] font-semibold text-switch-gray-dark cursor-pointer select-none">{kiosk ? t.kioskOptionalTitle : t.optionalTitle}</summary>
                           <div className="grid sm:grid-cols-2 gap-4 pt-4">
+                            {!extra && (
                             <div>
                               <label className={labelCls}>{t.gender}</label>
                               <select value={g.gender} onChange={(e) => updateGuest(i, { gender: e.target.value })} className={inputCls}>
@@ -1014,6 +1135,7 @@ export default function GuestRegisterForm() {
                                 ))}
                               </select>
                             </div>
+                            )}
                             <div>
                               <label className={labelCls}>{t.age}{kiosk && requiredMark}</label>
                               <input type="text" autoComplete={ac} autoCorrect={ac} spellCheck={kiosk ? false : undefined} inputMode="numeric" value={g.age} maxLength={10}

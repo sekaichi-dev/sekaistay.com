@@ -1,7 +1,8 @@
 // 宿泊者名簿 (/guest-register) — Google Sheets/Drive 連携とレコード組み立て。
 // 認証は lib/sheets-backup.ts と同じ env (GOOGLE_CLIENT_ID/SECRET/REFRESH_TOKEN_SEKAICHI) を使用。
 // 書き込み先スプシ: 宿泊者名簿_旅館業_民泊（旅館業用/民泊用タブ・1名1行・A〜W列。T=顔写真リンク 2026-07-24追加・
-// U=予約番号・V=撮影方法・W=入力端末 2026-11-10 追加・X=身分証(Driveリンク) 2026-11-12 追加。
+// U=予約番号・V=撮影方法・W=入力端末 2026-11-10 追加・X=身分証(Driveリンク) 2026-11-12 追加・
+// Y〜AC=追加の事前ヒアリング（対象物件の行だけ・lib/guest-register-precheckin.ts）2026-12-03 追加。
 // ops は A6:U だけを読むので V〜X を足しても列位置は変わらない）
 // 集計式は 民泊用!A6:A505 参照のため、追記行が505行を超えたら式レンジの拡張が必要。
 // スプシ・旅券写しフォルダとも共有ドライブ「SEKAI STAY」内（2026-07-14 移行）。
@@ -13,6 +14,9 @@ const API_TIMEOUT_MS = 15_000;
 
 import { ALL_NATIONALITY_JA } from "./nationalities.ts";
 import { isKioskProperty } from "./guest-register-kiosk.ts";
+import {
+  isExtraPrecheckinProperty, parseBirthDate, parsePrecheckin, precheckinCells, type PrecheckinInput,
+} from "./guest-register-precheckin.ts";
 
 export const NATIONALITIES: readonly string[] = ALL_NATIONALITY_JA;
 
@@ -54,6 +58,8 @@ export interface GuestInput {
   idPhotoFileId?: string;
   idPhotoMethod?: CaptureMethod;
   idPhotoAgeSec?: number;
+  /** 生年月日 yyyy-mm-dd（追加の事前ヒアリング対象物件だけ・それ以外は常に ""） */
+  birthDate?: string;
 }
 
 export type CaptureMethod = "" | "camera" | "file";
@@ -71,6 +77,8 @@ export interface RegisterInput {
   bookingRef: string;
   guests: GuestInput[];
   entry?: EntryKind;
+  /** 追加の事前ヒアリング（対象物件だけ・それ以外は undefined） */
+  precheckin?: PrecheckinInput;
 }
 
 export const MAX_GUESTS = 8;
@@ -166,6 +174,7 @@ export function parseRegisterInput(raw: unknown): { input?: RegisterInput; error
   if (!Array.isArray(r.guests) || r.guests.length < 1 || r.guests.length > MAX_GUESTS) {
     return { error: `宿泊者は1〜${MAX_GUESTS}名で入力してください / 1–${MAX_GUESTS} guests per submission` };
   }
+  const extra = isExtraPrecheckinProperty(propertyId);
   const guests: GuestInput[] = [];
   for (const g of r.guests as Record<string, unknown>[]) {
     if (!g || typeof g !== "object") return { error: "宿泊者情報が不正です / Invalid guest data" };
@@ -191,10 +200,16 @@ export function parseRegisterInput(raw: unknown): { input?: RegisterInput; error
       ...(isKioskProperty(propertyId) && g.jaResident === true
         ? { idPhotoFileId: driveIdOrEmpty(g.idPhotoFileId), idPhotoMethod: captureMethodOf(g.idPhotoMethod), idPhotoAgeSec: ageSecOf(g.idPhotoAgeSec) }
         : { idPhotoFileId: "", idPhotoMethod: "" as CaptureMethod, idPhotoAgeSec: -1 }),
+      ...(extra ? { birthDate: parseBirthDate(g.birthDate) } : {}),
     });
   }
   const entry: EntryKind = r.entry === "fixed-url" || r.entry === "list" ? r.entry : "";
-  return { input: { propertyId, checkin, checkout, checkinTime, checkoutTime, note, bookingRef, guests, entry } };
+  return {
+    input: {
+      propertyId, checkin, checkout, checkinTime, checkoutTime, note, bookingRef, guests, entry,
+      ...(extra ? { precheckin: parsePrecheckin(r.precheckin) } : {}),
+    },
+  };
 }
 
 // 写真の有無（旅券: 国内住所なしは必須・顔写真: 全員必須 2026-07-24・身分証: 共有端末モード×国内住所ありは必須 2026-11-12）
@@ -277,6 +292,11 @@ export function entryCell(entry: EntryKind | undefined, propertyId: string): str
   return "";
 }
 
+// 追加の事前ヒアリング対象物件だけ Y〜AC（生年月日・職業・駐車場の利用・車種・宿泊目的）を足す。対象外は A〜X のまま
+function extraCells(input: RegisterInput, property: Property, g: GuestInput): string[] {
+  return isExtraPrecheckinProperty(property.id) ? precheckinCells(g, input.precheckin, escapeCell) : [];
+}
+
 // 民泊用タブ A〜X列（1名1行・U=予約番号・V=撮影方法・W=入力端末・X=身分証）。定期報告の式が参照するのは A(届出番号) H(国籍) J(開始日) L(終了日)。
 export function buildMinpakuRows(
   input: RegisterInput, property: Property, groupId: string,
@@ -309,6 +329,7 @@ export function buildMinpakuRows(
     captureCell(g, !!photoLinks[i], !!idPhotoLinks[i]),
     entryCell(input.entry, property.id),
     idPhotoLinks[i] || "",
+    ...extraCells(input, property, g),
   ]);
 }
 
@@ -343,6 +364,7 @@ export function buildRyokanRows(
     captureCell(g, !!photoLinks[i], !!idPhotoLinks[i]),
     entryCell(input.entry, property.id),
     idPhotoLinks[i] || "",
+    ...extraCells(input, property, g),
   ]);
 }
 
@@ -404,7 +426,7 @@ export async function retryTransientOnce(call: () => Promise<Response>, waitMs =
 }
 
 export async function appendRows(tab: "旅館業用" | "民泊用", rows: unknown[][]): Promise<void> {
-  return appendSheetRows(`${tab}!A6:X`, rows);
+  return appendSheetRows(`${tab}!A6:AC`, rows);
 }
 
 /** 名簿スプシの任意のタブ・範囲へ追記（本人確認タブなど名簿本体以外もここを通す）。
