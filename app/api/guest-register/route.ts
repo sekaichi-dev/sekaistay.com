@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
   const guestError = validateGuests(input, property.type);
   if (guestError) return NextResponse.json({ error: guestError }, { status: 400 });
 
-  // 追加の事前ヒアリング対象物件（オーナー様の出迎え用）は生年月日・性別・職業・到着時刻・駐車場・宿泊目的も必須
+  // 追加の事前ヒアリング対象物件（オーナー様の出迎え用）は生年月日・性別・到着時刻・駐車場も必須（職業・宿泊目的は任意）
   if (isExtraPrecheckinProperty(property.id)) {
     const precheckinError = validatePrecheckin(input);
     if (precheckinError) return NextResponse.json({ error: precheckinError }, { status: 400 });

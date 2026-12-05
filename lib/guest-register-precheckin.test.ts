@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const {
-  isExtraPrecheckinProperty, isValidBirthDate, parsePrecheckin, validatePrecheckin, precheckinCells, PRECHECKIN_HEADERS,
+  isExtraPrecheckinProperty, isValidBirthDate, parsePrecheckin, validatePrecheckin, precheckinCells, PRECHECKIN_HEADERS, lockedStayDates, PURPOSE_UNANSWERED,
 } = await import("./guest-register-precheckin.ts");
-const { parseRegisterInput, buildRyokanRows, buildMinpakuRows, escapeCell } = await import("./guest-register.ts");
+const { parseRegisterInput, buildRyokanRows, buildMinpakuRows, escapeCell, validateGuests } = await import("./guest-register.ts");
 
 const TODAY = new Date("2026-12-03T00:00:00Z");
 const EXTRA_ID = "372003";
@@ -18,7 +18,7 @@ const guest = (over: Record<string, unknown> = {}) => ({
 const raw = (over: Record<string, unknown> = {}) => ({
   propertyId: EXTRA_ID, checkin: "2026-12-10", checkout: "2026-12-12", checkinTime: "16:00", checkoutTime: "",
   note: "", guests: [guest()],
-  precheckin: { parking: "あり", carModel: "トヨタ プリウス", purpose: "観光・レジャー", purposeOther: "" },
+  precheckin: { parking: "あり", carModel: "トヨタ プリウス", purposes: ["観光・グルメ"], purposeOther: "" },
   ...over,
 });
 const property = (over: Record<string, unknown> = {}) => ({
@@ -42,11 +42,23 @@ test("isValidBirthDate: 実在日・1900 年以降・今日以前", () => {
   assert.equal(isValidBirthDate("1990/05/01", TODAY), false);
 });
 
-test("parsePrecheckin: 選択肢外は空・駐車場なしの車種とその他以外の自由入力は捨てる", () => {
-  assert.deepEqual(parsePrecheckin({ parking: "maybe", purpose: "旅行" }), { parking: "", carModel: "", purpose: "", purposeOther: "" });
-  assert.deepEqual(parsePrecheckin({ parking: "なし", carModel: "X", purpose: "ビジネス", purposeOther: "Y" }),
-    { parking: "なし", carModel: "", purpose: "ビジネス", purposeOther: "" });
-  assert.deepEqual(parsePrecheckin(null), { parking: "", carModel: "", purpose: "", purposeOther: "" });
+test("parsePrecheckin: 選択肢外は捨てる・駐車場なしの車種とその他以外の自由入力は捨てる・目的は選択肢の順に重複なし", () => {
+  assert.deepEqual(parsePrecheckin({ parking: "maybe", purposes: ["旅行"] }), { parking: "", carModel: "", purposes: [], purposeOther: "" });
+  assert.deepEqual(parsePrecheckin({ parking: "なし", carModel: "X", purposes: ["ビジネス(リモートワーク等)"], purposeOther: "Y" }),
+    { parking: "なし", carModel: "", purposes: ["ビジネス(リモートワーク等)"], purposeOther: "" });
+  assert.deepEqual(parsePrecheckin({ parking: "なし", purposes: ["貸別荘", "観光・グルメ", "貸別荘", 3] }).purposes, ["観光・グルメ", "貸別荘"]);
+  assert.deepEqual(parsePrecheckin({ parking: "なし", purposes: "観光・グルメ" }).purposes, []);
+  assert.deepEqual(parsePrecheckin(null), { parking: "", carModel: "", purposes: [], purposeOther: "" });
+});
+
+test("lockedStayDates: ci/co が両方とも実在日で 1〜90 泊のときだけ固定", () => {
+  assert.deepEqual(lockedStayDates("2026-12-15", "2026-12-17"), { checkin: "2026-12-15", checkout: "2026-12-17" });
+  assert.equal(lockedStayDates("2026-12-15", ""), null);
+  assert.equal(lockedStayDates(null, "2026-12-17"), null);
+  assert.equal(lockedStayDates("2026-12-17", "2026-12-15"), null);
+  assert.equal(lockedStayDates("2026-12-15", "2026-12-15"), null);
+  assert.equal(lockedStayDates("2026-02-30", "2026-03-02"), null);
+  assert.equal(lockedStayDates("2026-01-01", "2026-06-01"), null);
 });
 
 test("parseRegisterInput: 対象物件だけ生年月日と precheckin を受け取る", () => {
@@ -60,8 +72,21 @@ test("parseRegisterInput: 対象物件だけ生年月日と precheckin を受け
 
 test("validatePrecheckin: 正常系は null", () => {
   assert.equal(validatePrecheckin(parseRegisterInput(raw()).input!, TODAY), null);
-  const other = raw({ precheckin: { parking: "なし", purpose: "その他", purposeOther: "結婚式" } });
+  const other = raw({ precheckin: { parking: "なし", purposes: ["その他"], purposeOther: "結婚式" } });
   assert.equal(validatePrecheckin(parseRegisterInput(other).input!, TODAY), null);
+});
+
+test("validatePrecheckin: 職業・宿泊目的は空でも通る（任意）", () => {
+  const v = (over: Record<string, unknown>) => validatePrecheckin(parseRegisterInput(raw(over)).input!, TODAY);
+  assert.equal(v({ guests: [guest({ occupation: "" }), guest({ occupation: "  " })] }), null);
+  assert.equal(v({ precheckin: { parking: "なし", purposes: [] } }), null);
+  assert.equal(v({ precheckin: { parking: "なし", purposes: ["その他"], purposeOther: "" } }), null);
+});
+
+test("validateGuests: 対象物件（旅館業）は職業が空でも通る・民泊は従来どおり必須", () => {
+  const input = parseRegisterInput(raw({ guests: [guest({ occupation: "" })] })).input!;
+  assert.equal(validateGuests(input, "旅館業"), null);
+  assert.match(validateGuests(input, "民泊")!, /職業/);
 });
 
 test("validatePrecheckin: 各必須項目の欠け", () => {
@@ -71,27 +96,36 @@ test("validatePrecheckin: 各必須項目の欠け", () => {
   assert.match(v({ guests: [guest({ birthDate: "2030-01-01" })] })!, /生年月日/);
   assert.match(v({ guests: [guest({ gender: "" })] })!, /性別/);
   assert.match(v({ guests: [guest({ gender: "unknown" })] })!, /性別/);
-  assert.match(v({ guests: [guest({ occupation: "  " })] })!, /職業/);
   assert.match(v({ precheckin: undefined })!, /駐車場/);
-  assert.match(v({ precheckin: { parking: "あり", carModel: "", purpose: "ビジネス" } })!, /車種/);
-  assert.match(v({ precheckin: { parking: "なし", purpose: "" } })!, /宿泊目的/);
-  assert.match(v({ precheckin: { parking: "なし", purpose: "その他", purposeOther: "" } })!, /その他/);
+  assert.match(v({ precheckin: { parking: "あり", carModel: "", purposes: [] } })!, /車種/);
 });
 
 test("buildRyokanRows: 対象物件は X の右に Y〜AC（生年月日・職業・駐車場・車種・宿泊目的）", () => {
   const input = parseRegisterInput(raw({ guests: [guest(), guest({ name: "山田 花子", gender: "女", birthDate: "1992-01-02", occupation: "=evil" })] })).input!;
   const rows = buildRyokanRows(input, property(), "G-1", [null, null], [null, null], "2026/12/03 10:00");
   assert.equal(rows[0].length, 24 + PRECHECKIN_HEADERS.length);
-  assert.deepEqual(rows[0].slice(24), ["1990/05/01", "会社員", "あり", "トヨタ プリウス", "観光・レジャー"]);
-  assert.deepEqual(rows[1].slice(24), ["1992/01/02", "'=evil", "あり", "トヨタ プリウス", "観光・レジャー"]);
+  assert.deepEqual(rows[0].slice(24), ["1990/05/01", "会社員", "あり", "トヨタ プリウス", "観光・グルメ"]);
+  assert.deepEqual(rows[1].slice(24), ["1992/01/02", "'=evil", "あり", "トヨタ プリウス", "観光・グルメ"]);
   assert.equal(rows[0][8], "男"); // I 性別は既存列のまま
   assert.equal(rows[0][12], "2026/12/10 16:00"); // M 到着日時
 });
 
-test("precheckinCells: 駐車場なしは車種空・その他は内容つき", () => {
+test("precheckinCells: 駐車場なしは車種空・複数の目的は「、」で連結・その他は内容つき", () => {
   assert.deepEqual(
-    precheckinCells({ birthDate: "1990-05-01", gender: "男", occupation: "学生" }, { parking: "なし", carModel: "", purpose: "その他", purposeOther: "結婚式" }, escapeCell),
-    ["1990/05/01", "学生", "なし", "", "その他: 結婚式"],
+    precheckinCells({ birthDate: "1990-05-01", gender: "男", occupation: "学生" },
+      { parking: "なし", carModel: "", purposes: ["観光・グルメ", "記念日(お誕生日、お祝い事)", "その他"], purposeOther: "結婚式" }, escapeCell),
+    ["1990/05/01", "学生", "なし", "", "観光・グルメ、記念日(お誕生日、お祝い事)、その他: 結婚式"],
+  );
+});
+
+test("precheckinCells: 職業・目的が空なら職業は空・目的は「未回答」（ops の通知が空だと止まるため）", () => {
+  assert.deepEqual(
+    precheckinCells({ birthDate: "1990-05-01", gender: "女", occupation: "" }, { parking: "あり", carModel: "N-BOX", purposes: [], purposeOther: "" }, escapeCell),
+    ["1990/05/01", "", "あり", "N-BOX", PURPOSE_UNANSWERED],
+  );
+  assert.equal(
+    precheckinCells({ birthDate: "", gender: "", occupation: "" }, { parking: "なし", carModel: "", purposes: ["その他"], purposeOther: "" }, escapeCell)[4],
+    "その他",
   );
 });
 
