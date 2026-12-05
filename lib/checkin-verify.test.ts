@@ -5,7 +5,7 @@ const {
   roomKey, verifyRoomKey, checkinUrl, parseCheckinInput, parseCheckinGuest, parseGeo, buildCheckinRows, bookingCell,
   listCheckinPhotos, photoNote, makeCheckinReceiptId, checkinPhotoBaseName, checkinCookieValue, bookingCookieValue, readCheckinAccess,
   bookingKey, verifyBookingKey, bookingCheckinUrl, distanceM, geoDistance, checkGeoNear, GEO_NEAR_M,
-  CHECKIN_SHEET_HEADER, MAX_CHECKIN_GUESTS,
+  CHECKIN_SHEET_HEADER, MAX_CHECKIN_GUESTS, checkinCookieMaxAge,
 } = await import("./checkin-verify.ts");
 
 const SECRET = "test-secret";
@@ -207,4 +207,9 @@ test("buildCheckinRows: 位置情報を拒否したら「拒否」で座標は�
 
 test("makeCheckinReceiptId: 形式", () => {
   assert.match(makeCheckinReceiptId(new Date("2026-10-12T20:00:00Z")), /^C20261013-[A-Z0-9]{4}$/);
+});
+
+test("checkinCookieMaxAge: 室内の入口は 400 日（開いたままのタブレットで切れない）・予約ごとのリンクは 24 時間", () => {
+  assert.equal(checkinCookieMaxAge("qr"), 400 * 24 * 60 * 60);
+  assert.equal(checkinCookieMaxAge("link"), 24 * 60 * 60);
 });

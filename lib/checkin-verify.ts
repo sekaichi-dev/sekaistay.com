@@ -61,6 +61,12 @@ export function bookingCheckinUrl(baseUrl: string, propertyId: string, bookingId
 
 export const CHECKIN_COOKIE = "checkin_key";
 export const CHECKIN_COOKIE_MAX_AGE = 24 * 60 * 60;
+/** 室内の入口（QR・備え付けタブレット）の印の期限。室内の鍵は物件ごとに固定で期限が無いので、印だけ 24 時間で切ると
+ *  タブレットで開いたままの画面から送れなくなる（2026-12-05 ARCBLISS）。ブラウザの上限の 400 日にする。予約ごとのリンクは 24 時間のまま。 */
+export const CHECKIN_ROOM_COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
+export function checkinCookieMaxAge(via: "qr" | "link"): number {
+  return via === "qr" ? CHECKIN_ROOM_COOKIE_MAX_AGE : CHECKIN_COOKIE_MAX_AGE;
+}
 
 /** QR から来た印は `<物件ID>:<鍵>`、予約ごとのリンクから来た印は `<物件ID>:<予約ID>:<予約鍵>` */
 export function checkinCookieValue(propertyId: string, key: string): string {
