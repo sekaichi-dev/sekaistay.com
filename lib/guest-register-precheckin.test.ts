@@ -59,6 +59,7 @@ test("lockedStayDates: ci/co が両方とも実在日で 1〜90 泊のときだ�
   assert.equal(lockedStayDates("2026-12-15", "2026-12-15"), null);
   assert.equal(lockedStayDates("2026-02-30", "2026-03-02"), null);
   assert.equal(lockedStayDates("2026-01-01", "2026-06-01"), null);
+  assert.equal(lockedStayDates("2026-13-01", "2026-13-02"), null);
 });
 
 test("parseRegisterInput: 対象物件だけ生年月日と precheckin を受け取る", () => {

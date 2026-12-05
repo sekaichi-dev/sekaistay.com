@@ -33,7 +33,10 @@ export const blankPrecheckin = (): PrecheckinInput => ({ parking: "", carModel: 
 
 /** 案内リンクの ci/co が両方とも実在日で 1〜90 泊なら固定表示に使う日付。片方でも欠ける・不正なら null（入力欄のまま） */
 export function lockedStayDates(ci: string | null | undefined, co: string | null | undefined): { checkin: string; checkout: string } | null {
-  const real = (v: string) => DATE_RE.test(v) && new Date(Date.parse(v + "T00:00:00Z")).toISOString().slice(0, 10) === v;
+  const real = (v: string) => {
+    const t = DATE_RE.test(v) ? Date.parse(v + "T00:00:00Z") : NaN;
+    return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v;
+  };
   if (!ci || !co || !real(ci) || !real(co)) return null;
   const nights = Math.round((Date.parse(co) - Date.parse(ci)) / 86_400_000);
   return nights >= 1 && nights <= 90 ? { checkin: ci, checkout: co } : null;
