@@ -4,7 +4,7 @@
 // 鍵が合わなくても同じ場所へ転送し、/checkin 側が Cookie 無しとして「無効」を出す（鍵の正誤をここで区別しない）。
 import { NextRequest, NextResponse } from "next/server";
 import {
-  CHECKIN_COOKIE, CHECKIN_COOKIE_MAX_AGE, bookingCookieValue, checkinCookieValue, checkinSecretsFromEnv, verifyBookingKey, verifyRoomKey,
+  CHECKIN_COOKIE, bookingCookieValue, checkinCookieMaxAge, checkinCookieValue, checkinSecretsFromEnv, verifyBookingKey, verifyRoomKey,
 } from "@/lib/checkin-verify";
 
 export const runtime = "nodejs";
@@ -30,7 +30,7 @@ export async function GET(req: NextRequest, { params }: { params: { propertyId: 
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
       path: "/",
-      maxAge: CHECKIN_COOKIE_MAX_AGE,
+      maxAge: checkinCookieMaxAge(bookingId ? "link" : "qr"),
     });
   } else {
     res.cookies.delete(CHECKIN_COOKIE);
