@@ -13,7 +13,7 @@ export const PARKING_VALUES = ["あり", "なし"] as const;
 export type Parking = "" | (typeof PARKING_VALUES)[number];
 
 export const PURPOSE_VALUES = [
-  "観光・グルメ", "記念日(お誕生日、お祝い事)", "レジャー(マリンスポーツ等)", "ビジネス(リモートワーク等)", "貸別荘", "その他",
+  "観光・グルメ", "記念日(お誕生日、お祝い事等)", "レジャー(マリンスポーツ等)", "ビジネス(リモートワーク等)", "貸別荘", "その他",
 ] as const;
 export type Purpose = (typeof PURPOSE_VALUES)[number];
 /** 宿泊目的を選ばなかったときに AC 列へ書く値（ops の事前チェックイン通知は AC が空だと送らないため空にしない） */
