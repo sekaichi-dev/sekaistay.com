@@ -114,8 +114,8 @@ test("buildRyokanRows: 対象物件は X の右に Y〜AC（生年月日・職�
 test("precheckinCells: 駐車場なしは車種空・複数の目的は「、」で連結・その他は内容つき", () => {
   assert.deepEqual(
     precheckinCells({ birthDate: "1990-05-01", gender: "男", occupation: "学生" },
-      { parking: "なし", carModel: "", purposes: ["観光・グルメ", "記念日(お誕生日、お祝い事)", "その他"], purposeOther: "結婚式" }, escapeCell),
-    ["1990/05/01", "学生", "なし", "", "観光・グルメ、記念日(お誕生日、お祝い事)、その他: 結婚式"],
+      { parking: "なし", carModel: "", purposes: ["観光・グルメ", "記念日(お誕生日、お祝い事等)", "その他"], purposeOther: "結婚式" }, escapeCell),
+    ["1990/05/01", "学生", "なし", "", "観光・グルメ、記念日(お誕生日、お祝い事等)、その他: 結婚式"],
   );
 });
 
