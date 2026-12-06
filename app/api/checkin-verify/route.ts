@@ -2,15 +2,18 @@
 // 予約リンクと位置情報のみは、位置情報が物件の近く（GEO_NEAR_M 以内）のときだけ受ける。予約リンクの予約番号はリンクの予約 ID。
 // 写真本体はここに来ない（名簿フォームと同じく /api/guest-register/photo-session の URL へ直接 PUT 済みの Drive ID を受ける）。
 // QR の鍵は /c/<物件ID> が置いた httpOnly Cookie から読む（本文には入れない）。
+// 室内 QR・位置情報のみはゲストに予約を入力させない（2026-12-06）。受信時刻（JST）にその物件に滞在中の予約を名簿から探して予約番号の列に入れる。
+// 見つからない・決まらない・読めないときは空のまま受け、備考に「要確認」を残す（受付は止めない）。予約の情報は応答に出さない。
 import { NextRequest, NextResponse } from "next/server";
 import {
-  appendSheetRows, claimStagedPhoto, ensurePassportFolder, fetchProperties, nowJstString, sanitizeFilePart, StagedPhotoError,
+  appendSheetRows, batchGetSheetValues, claimStagedPhoto, ensurePassportFolder, fetchProperties, nowJstString, sanitizeFilePart, StagedPhotoError,
 } from "@/lib/guest-register";
 import {
-  CHECKIN_COOKIE, CHECKIN_SHEET_RANGE, buildCheckinRows, checkinPhotoBaseName, decideCheckinEntry, checkinSecretsFromEnv, geoDistance, listCheckinPhotos,
+  BOOKING_AUTO_FOUND_NOTE, BOOKING_AUTO_NONE_NOTE, CHECKIN_COOKIE, CHECKIN_SHEET_RANGE, buildCheckinRows, checkinPhotoBaseName, decideCheckinEntry, checkinSecretsFromEnv, geoDistance, listCheckinPhotos,
   makeCheckinReceiptId, parseCheckinInput, readCheckinAccess,
 } from "@/lib/checkin-verify";
 import { allowedOrigin, getClientIp, makeRateLimiter } from "@/lib/guest-register-request";
+import { resolveCurrentBooking, rosterLookupRanges, rosterStaysFromRanges } from "@/lib/checkin-booking-lookup";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -101,6 +104,25 @@ export async function POST(req: NextRequest) {
     input.arrivalDate = "";
   }
 
+  // 予約番号が無い送信（室内 QR・位置情報のみ）は名簿から滞在中の予約を探す。旧画面から届いた予約番号はそのまま使う
+  let bookingNote = "";
+  if (access.via !== "link" && !input.bookingRef) {
+    try {
+      const ranges = rosterLookupRanges(property.type);
+      const found = resolveCurrentBooking(rosterStaysFromRanges(property.type, await batchGetSheetValues(ranges)), property.name, new Date());
+      if (found.ok) {
+        input.bookingRef = found.booking;
+        bookingNote = found.booking ? BOOKING_AUTO_FOUND_NOTE : `${BOOKING_AUTO_FOUND_NOTE}（予約番号なし・名簿の受付ID ${found.groupId || "なし"}）`;
+      } else {
+        bookingNote = BOOKING_AUTO_NONE_NOTE;
+        console.warn(`[checkin-verify] booking lookup ${found.reason} property=${property.id}`);
+      }
+    } catch (e) {
+      bookingNote = BOOKING_AUTO_NONE_NOTE;
+      console.error("[checkin-verify] roster lookup failed:", e);
+    }
+  }
+
   const receiptId = makeCheckinReceiptId();
   const receivedAt = nowJstString();
   const periodDate = input.arrivalDate || todayJstIso();
@@ -128,7 +150,7 @@ export async function POST(req: NextRequest) {
 
   try {
     // RAW: ゲスト入力（姓）を含むので数式として解釈させない
-    await appendSheetRows(CHECKIN_SHEET_RANGE, buildCheckinRows(input, property, receiptId, photoLinks, receivedAt, access.via), "RAW");
+    await appendSheetRows(CHECKIN_SHEET_RANGE, buildCheckinRows(input, property, receiptId, photoLinks, receivedAt, access.via, bookingNote), "RAW");
   } catch (e) {
     console.error("[checkin-verify] sheets append failed:", e);
     return NextResponse.json({ error: ERR.record }, { status: 500 });

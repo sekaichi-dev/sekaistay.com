@@ -448,6 +448,22 @@ export async function appendSheetRows(a1Range: string, rows: unknown[][], valueI
   }
 }
 
+/** 名簿スプシの複数範囲を 1 回の要求で読む（表示どおりの文字列）。範囲ごとに行の配列を返す（末尾の空行は API が省く） */
+export async function batchGetSheetValues(a1Ranges: string[]): Promise<string[][][]> {
+  const token = await getAccessToken();
+  const qs = a1Ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join("&");
+  const resp = await fetchWithTimeout(
+    `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values:batchGet?${qs}&majorDimension=ROWS&valueRenderOption=FORMATTED_VALUE`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!resp.ok) {
+    const text = await resp.text().catch(() => "");
+    throw new Error(`sheets batchGet ${resp.status}: ${text.slice(0, 200)}`);
+  }
+  const data = (await resp.json()) as { valueRanges?: { values?: unknown[][] }[] };
+  return a1Ranges.map((_, i) => (data.valueRanges?.[i]?.values || []).map((row) => row.map((c) => (c == null ? "" : String(c)))));
+}
+
 // ─── 旅券写しの保管フォルダ階層: 報告期間 / 物件 / 予約（受付ID_代表者） ───────
 
 // 民泊定期報告の2ヶ月区切り（2-3月/4-5月/…/12-1月）で期間ラベルを作る。旅館業物件も同じ区切りで揃える。

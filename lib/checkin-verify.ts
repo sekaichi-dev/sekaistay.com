@@ -181,7 +181,9 @@ export function parseCheckinGuest(raw: unknown): { guest?: CheckinGuestInput; er
   return { guest: { name, jaResident: r.jaResident, selfieFileId, passportFileId, method } };
 }
 
-/** 予約番号、または「姓＋到着日」のどちらかが要る。宿泊者は 1〜MAX 名・全員分の写真が要る。 */
+/** 宿泊者は 1〜MAX 名・全員分の写真が要る。予約ごとのリンク（via "link"）だけ予約番号が要る（リンクの予約 ID）。
+ *  室内 QR・位置情報のみは予約の入力を求めない（2026-12-06・サーバーが名簿から滞在中の予約を探す）。
+ *  予約番号の欄がある旧画面から届いた予約番号・姓・到着日は形式を確かめて受ける */
 export function parseCheckinInput(raw: unknown): { input?: CheckinInput; error?: string } {
   if (!raw || typeof raw !== "object") return { error: "invalid payload" };
   const r = raw as Record<string, unknown>;
@@ -192,7 +194,7 @@ export function parseCheckinInput(raw: unknown): { input?: CheckinInput; error?:
   const lastName = str(r.lastName, 100);
   const arrivalDate = str(r.arrivalDate, 10);
   if (arrivalDate && !DATE_RE.test(arrivalDate)) return { error: "arrival" };
-  if (!bookingRef && !(lastName && arrivalDate)) return { error: "booking" };
+  if (r.via === "link" && !bookingRef) return { error: "booking" };
   const rawGuests = Array.isArray(r.guests) ? r.guests : [];
   if (rawGuests.length < 1 || rawGuests.length > MAX_CHECKIN_GUESTS) return { error: "guests" };
   const guests: CheckinGuestInput[] = [];
@@ -321,6 +323,10 @@ export function photoNote(input: Pick<CheckinInput, "guests" | "lastName">, ref:
   return input.lastName ? `${base}・予約の姓=${input.lastName}` : base;
 }
 
+/** 予約番号を名簿から自動で入れたか（備考に残す）。found = 特定できた / none = 特定できなかった（要確認） */
+export const BOOKING_AUTO_FOUND_NOTE = "予約は名簿から自動特定";
+export const BOOKING_AUTO_NONE_NOTE = "予約の自動特定なし・要確認";
+
 export function buildCheckinRows(
   input: CheckinInput,
   property: { id: string; name: string; lat?: number; lng?: number },
@@ -328,6 +334,7 @@ export function buildCheckinRows(
   photoLinks: string[],
   receivedAt: string,
   via: CheckinAccess["via"],
+  bookingNote = "",
 ): string[][] {
   const distance = geoDistance(input.geo, property);
   const geo = input.geo;
@@ -348,7 +355,7 @@ export function buildCheckinRows(
     photoLinks[i] || "",
     "",
     "",
-    via === "geo" ? `${photoNote(input, ref)}・${GEO_ENTRY_NOTE}` : photoNote(input, ref),
+    [photoNote(input, ref), via === "geo" ? GEO_ENTRY_NOTE : "", bookingNote].filter(Boolean).join("・"),
     receiptId,
     entryLabel(via),
     distance !== undefined ? String(distance) : "",
