@@ -101,10 +101,11 @@ export function resolveCurrentBooking(rows: RosterStay[], propertyName: string, 
   const { date: today, hour } = jstNow(now);
   type Group = { booking: string; groupId: string; checkin: string; checkout: string; unknownOut: boolean };
   const groups = new Map<string, Group>();
+  // 先に同じ予約の行をまとめ（退室日はどれかの行で分かればそれを使う）、その後で日程を判定する
   for (const r of rows) {
     if (normName(r.propertyName) !== name || !r.checkin || r.checkin > today) continue;
+    if (r.checkout && r.checkout < r.checkin) continue;
     const unknownOut = !r.checkout;
-    if (unknownOut ? addDays(r.checkin, MAX_STAY_NIGHTS) < today : r.checkout < r.checkin || today > r.checkout) continue;
     const key = r.booking ? `b:${r.booking}` : r.groupId ? `g:${r.groupId}` : `d:${r.checkin}~${r.checkout}`;
     const g = groups.get(key);
     if (!g) {
@@ -117,9 +118,10 @@ export function resolveCurrentBooking(rows: RosterStay[], propertyName: string, 
       g.unknownOut = !g.checkout;
     }
   }
+  const active = Array.from(groups.values()).filter((g) => (g.unknownOut ? addDays(g.checkin, MAX_STAY_NIGHTS) >= today : today <= g.checkout));
   // 退室日が分からずチェックイン翌日以降の予約は、滞在中かどうか決められない → 他の予約も特定しない
-  if (Array.from(groups.values()).some((g) => g.unknownOut && g.checkin < today)) return { ok: false, reason: "ambiguous" };
-  const list = Array.from(groups.values()).filter((g) => {
+  if (active.some((g) => g.unknownOut && g.checkin < today)) return { ok: false, reason: "ambiguous" };
+  const list = active.filter((g) => {
     if (hour < 12) return !(g.checkin === today && g.checkout !== today); // 今日チェックインの予約はまだ着いていない
     return !(g.checkout === today && g.checkin !== today); // 今日チェックアウトの予約はもう出ている
   });

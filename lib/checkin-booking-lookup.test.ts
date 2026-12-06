@@ -114,6 +114,10 @@ test("退室日が分からない行（旅館業用で退室時刻なし）: チ
   // 同じ予約の別の行に退室日があればそれを使う
   const mixed = [stay({ checkin: "2026-12-04", checkout: "" }), stay({ checkin: "2026-12-04", checkout: "2026-12-08" })];
   assert.equal(resolveCurrentBooking(mixed, P, at("2026-12-06T16:00:00")).ok, true);
+  // 同じ予約の別の行の退室日が過ぎていれば、退室日不明の行があっても後の予約を止めない
+  const pastMixed = [stay({ booking: "111", checkin: "2026-12-01", checkout: "" }), stay({ booking: "111", checkin: "2026-12-01", checkout: "2026-12-03" }), stay({ booking: "222", checkin: "2026-12-05", checkout: "2026-12-08" })];
+  const r2 = resolveCurrentBooking(pastMixed, P, at("2026-12-06T16:00:00"));
+  assert.equal(r2.ok && r2.booking, "222");
 });
 
 test("rosterStaysFromRanges: 民泊用 B/J:L/Q/U の列を行に直す（途中の空行もずれない）", () => {
