@@ -43,12 +43,21 @@ test("0 件: 名簿に無い・日程外・物件違いは none", () => {
   assert.deepEqual(resolveCurrentBooking([stay()], "", at("2026-12-06T16:00:00")), { ok: false, reason: "none" });
 });
 
-test("同日入れ替え: 12:00 前は今日チェックアウト、12:00 以降は今日チェックインの予約", () => {
+const booked = (r: ReturnType<typeof resolveCurrentBooking>) => (r.ok ? r.booking : r.reason);
+
+test("同日入れ替え: 10 時前は退室する側・10〜15 時は決めない・15 時以降は入室する側", () => {
   const rows = [stay({ booking: "111", groupId: "G-261201-AAAA", checkin: "2026-12-03", checkout: "2026-12-06" }), stay({ booking: "222", groupId: "G-261205-BBBB", checkin: "2026-12-06", checkout: "2026-12-09" })];
-  const am = resolveCurrentBooking(rows, P, at("2026-12-06T11:59:00"));
-  assert.equal(am.ok && am.booking, "111");
-  const pm = resolveCurrentBooking(rows, P, at("2026-12-06T12:00:00"));
-  assert.equal(pm.ok && pm.booking, "222");
+  assert.equal(booked(resolveCurrentBooking(rows, P, at("2026-12-06T09:59:00"))), "111");
+  assert.equal(booked(resolveCurrentBooking(rows, P, at("2026-12-06T10:00:00"))), "none");
+  assert.equal(booked(resolveCurrentBooking(rows, P, at("2026-12-06T14:59:00"))), "none");
+  assert.equal(booked(resolveCurrentBooking(rows, P, at("2026-12-06T15:00:00"))), "222");
+});
+
+test("入れ替えの無い連泊の途中の日は時刻に関係なく特定する", () => {
+  const rows = [stay({ checkin: "2026-12-05", checkout: "2026-12-08" })];
+  for (const t of ["00:30", "09:59", "10:00", "12:00", "14:59", "15:00", "23:59"]) {
+    assert.equal(booked(resolveCurrentBooking(rows, P, at(`2026-12-06T${t}:00`))), "94204472", t);
+  }
 });
 
 test("日程が重なる予約が残るときは時刻で選ばず特定しない（名簿の重複・予約変更）", () => {
@@ -61,7 +70,7 @@ test("日程が重なる予約が残るときは時刻で選ばず特定しな�
 test("同日入れ替えでも決まらない（同じ日に 2 予約が入室）は ambiguous", () => {
   const rows = [stay({ booking: "111", checkin: "2026-12-06", checkout: "2026-12-07" }), stay({ booking: "222", checkin: "2026-12-06", checkout: "2026-12-08" })];
   assert.deepEqual(resolveCurrentBooking(rows, P, at("2026-12-06T15:00:00")), { ok: false, reason: "ambiguous" });
-  // 午前は今日チェックインの予約はまだ着いていないとみなす → 決めない
+  // 15 時前は今日チェックインの予約はまだ着いていないとみなす → 決めない
   assert.deepEqual(resolveCurrentBooking(rows, P, at("2026-12-06T10:00:00")), { ok: false, reason: "none" });
 });
 
@@ -76,16 +85,20 @@ test("予約番号の無い名簿は受付ID でまとめ、予約番号は空�
   assert.deepEqual(r, { ok: true, booking: "", groupId: "G-261201-ABCD", checkin: "2026-12-05", checkout: "2026-12-08" });
 });
 
-test("チェックアウト日当日: 午前はその予約・午後は退室済みとして特定しない（次の客の名簿が無くても前の客の番号を入れない）", () => {
+test("片方だけ名簿がある日（退室する側だけ）: 10 時前だけその予約・以降は特定しない（次の客に前の客の番号を入れない）", () => {
   const rows = [stay({ checkin: "2026-12-04", checkout: "2026-12-06" })];
-  assert.equal(resolveCurrentBooking(rows, P, at("2026-12-06T09:00:00")).ok, true);
-  assert.deepEqual(resolveCurrentBooking(rows, P, at("2026-12-06T13:00:00")), { ok: false, reason: "none" });
+  assert.equal(booked(resolveCurrentBooking(rows, P, at("2026-12-06T09:59:00"))), "94204472");
+  assert.equal(booked(resolveCurrentBooking(rows, P, at("2026-12-06T10:00:00"))), "none");
+  assert.equal(booked(resolveCurrentBooking(rows, P, at("2026-12-06T14:59:00"))), "none");
+  assert.equal(booked(resolveCurrentBooking(rows, P, at("2026-12-06T15:00:00"))), "none");
 });
 
-test("チェックイン日当日: 午後はその予約・午前は未着として特定しない（前の客の名簿が無くても次の客の番号を入れない）", () => {
+test("片方だけ名簿がある日（入室する側だけ）: 15 時以降だけその予約・前は特定しない（前の客に次の客の番号を入れない）", () => {
   const rows = [stay({ checkin: "2026-12-06", checkout: "2026-12-08" })];
-  assert.equal(resolveCurrentBooking(rows, P, at("2026-12-06T15:00:00")).ok, true);
-  assert.deepEqual(resolveCurrentBooking(rows, P, at("2026-12-06T11:00:00")), { ok: false, reason: "none" });
+  assert.equal(booked(resolveCurrentBooking(rows, P, at("2026-12-06T09:59:00"))), "none");
+  assert.equal(booked(resolveCurrentBooking(rows, P, at("2026-12-06T10:00:00"))), "none");
+  assert.equal(booked(resolveCurrentBooking(rows, P, at("2026-12-06T14:59:00"))), "none");
+  assert.equal(booked(resolveCurrentBooking(rows, P, at("2026-12-06T15:00:00"))), "94204472");
 });
 
 test("別物件の行が混ざっても対象物件だけで決める（物件名の空白の揺れは吸収）", () => {

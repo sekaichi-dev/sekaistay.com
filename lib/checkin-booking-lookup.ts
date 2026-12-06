@@ -86,15 +86,19 @@ const normName = (s: string) => s.replace(/\s+/g, " ").trim();
 /** 名簿フォームが受ける最長の泊数（parseRegisterInput）。退室日が分からない行は、チェックイン日からこの日数まで滞在中かもしれないとみなす */
 const MAX_STAY_NIGHTS = 90;
 
+// 全物件アーリーチェックイン・レイトチェックアウト不可: 境界の日は 10 時前は退室する側・15 時以降は入室する側、その間はどちらか決めない
+const BOUNDARY_OUT_BEFORE_HOUR = 10;
+const BOUNDARY_IN_FROM_HOUR = 15;
+
 function addDays(iso: string, days: number): string {
   return new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 /** 受信時刻（JST）にその物件に滞在している予約を 1 つに決める。
  *  予約番号→受付ID→日程で同じ予約の行をまとめ、チェックイン日 ≤ 今日 ≤ チェックアウト日の行を持つ予約を候補にする。境界の日は時刻で除く
- *  （12:00 以降は今日チェックアウトの予約＝退室済み、12:00 前は今日チェックインの予約＝未着）。
+ *  （10 時前は今日チェックインの予約＝未着、15 時以降は今日チェックアウトの予約＝退室済み、10〜15 時は両方とも除く）。連泊の途中の日は時刻に関係なく候補。
  *  残りがちょうど 1 件のときだけ特定する。日程が重なる予約が残る・退室日が分からず滞在中かもしれない別の予約がある、は特定しない。
- *  旅館業用で退室日が空の行は、チェックイン当日（12:00 以降）だけ候補になり、翌日から MAX_STAY_NIGHTS 日は「滞在中かもしれない」として他の予約の特定を止める */
+ *  旅館業用で退室日が空の行は、チェックイン当日（15 時以降）だけ候補になり、翌日から MAX_STAY_NIGHTS 日は「滞在中かもしれない」として他の予約の特定を止める */
 export function resolveCurrentBooking(rows: RosterStay[], propertyName: string, now: Date): CurrentBooking {
   const name = normName(propertyName);
   if (!name) return { ok: false, reason: "none" };
@@ -120,9 +124,13 @@ export function resolveCurrentBooking(rows: RosterStay[], propertyName: string, 
     // 退室日が分からずチェックイン翌日以降の行がある → 滞在中かどうか決められないので、どの予約も特定しない
     if (unknown.some((c) => c < today)) return { ok: false, reason: "ambiguous" };
     const spans = [...g.known.filter((k) => k.checkin <= today && today <= k.checkout), ...unknown.map((c) => ({ checkin: c, checkout: "" }))]
-      .filter((k) => (hour < 12
-        ? !(k.checkin === today && k.checkout !== today) // 今日チェックインの予約はまだ着いていない
-        : !(k.checkout === today && k.checkin !== today))); // 今日チェックアウトの予約はもう出ている
+      .filter((k) => {
+        const arriving = k.checkin === today && k.checkout !== today;
+        const leaving = k.checkout === today && k.checkin !== today;
+        if (hour < BOUNDARY_OUT_BEFORE_HOUR) return !arriving; // 今日チェックインの予約はまだ着いていない
+        if (hour >= BOUNDARY_IN_FROM_HOUR) return !leaving; // 今日チェックアウトの予約はもう出ている
+        return !arriving && !leaving; // 10〜15 時はどちらの予約の人か決められない
+      });
     if (spans.length === 0) continue;
     const span = spans.reduce((a, b) => ({ checkin: a.checkin < b.checkin ? a.checkin : b.checkin, checkout: !a.checkout || !b.checkout ? "" : a.checkout > b.checkout ? a.checkout : b.checkout }));
     list.push({ booking: g.booking, groupId: g.groupId, ...span });
