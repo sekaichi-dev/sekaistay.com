@@ -6,6 +6,7 @@ const {
   listCheckinPhotos, photoNote, makeCheckinReceiptId, checkinPhotoBaseName, checkinCookieValue, bookingCookieValue, readCheckinAccess,
   bookingKey, verifyBookingKey, bookingCheckinUrl, distanceM, geoDistance, checkGeoNear, GEO_NEAR_M,
   CHECKIN_SHEET_HEADER, MAX_CHECKIN_GUESTS, checkinCookieMaxAge, entryLabel, decideCheckinEntry, GEO_ENTRY_NOTE,
+  BOOKING_AUTO_FOUND_NOTE, BOOKING_AUTO_NONE_NOTE,
 } = await import("./checkin-verify.ts");
 
 const SECRET = "test-secret";
@@ -121,11 +122,28 @@ test("parseCheckinInput: 予約番号ありの正常系", () => {
   assert.equal(input!.geo.status, "denied");
 });
 
-test("parseCheckinInput: 予約番号が無ければ姓＋到着日が必須", () => {
-  assert.equal(parseCheckinInput(payload({ bookingRef: "" })).error, "booking");
-  assert.equal(parseCheckinInput(payload({ bookingRef: "", lastName: "Kim" })).error, "booking");
-  assert.equal(parseCheckinInput(payload({ bookingRef: "", lastName: "Kim", arrivalDate: "2026-10-12" })).error, undefined);
+test("parseCheckinInput: 室内 QR・位置情報のみは予約の入力なしで通る（サーバーが名簿から探す）", () => {
+  for (const via of ["qr", "geo", undefined]) {
+    const { input, error } = parseCheckinInput(payload({ via, bookingRef: "" }));
+    assert.equal(error, undefined, String(via));
+    assert.equal(input!.bookingRef, "");
+    assert.equal(input!.lastName, "");
+    assert.equal(input!.arrivalDate, "");
+  }
+});
+
+test("parseCheckinInput: 予約ごとのリンクは従来どおり予約番号が要る", () => {
+  assert.equal(parseCheckinInput(payload({ via: "link", bookingRef: "" })).error, "booking");
+  assert.equal(parseCheckinInput(payload({ via: "link", bookingRef: "94204472" })).input!.bookingRef, "94204472");
+});
+
+test("parseCheckinInput: 旧画面から届いた予約番号・姓＋到着日はそのまま受ける（形式は確かめる）", () => {
+  assert.equal(parseCheckinInput(payload({ via: "qr", bookingRef: "94204472" })).input!.bookingRef, "94204472");
+  const old = parseCheckinInput(payload({ via: "geo", bookingRef: "", lastName: "Kim", arrivalDate: "2026-10-12" })).input!;
+  assert.equal(old.lastName, "Kim");
+  assert.equal(old.arrivalDate, "2026-10-12");
   assert.equal(parseCheckinInput(payload({ bookingRef: "", lastName: "Kim", arrivalDate: "12/10/2026" })).error, "arrival");
+  assert.equal(parseCheckinInput(payload({ via: "qr", bookingRef: "AB-12" })).error, "booking");
 });
 
 test("parseCheckinInput: 予約番号は英数字 20 文字まで（Airbnb 確認コードは大文字に揃える）", () => {
@@ -291,4 +309,13 @@ test("decideCheckinEntry: Cookie ありは従来どおり（QR は位置任意�
   assert.deepEqual(decideCheckinEntry({ access: link, claimedVia: "geo", bookingRef: "94204472", property: PLACE, geo: near }), { ok: false, status: 409, reason: "stale" });
   assert.deepEqual(decideCheckinEntry({ access: link, claimedVia: "link", bookingRef: "94204472", property: PLACE, geo: { status: "denied" } }), { ok: false, status: 422, reason: "geoMissing", geo: "missing" });
   assert.deepEqual(decideCheckinEntry({ access: link, claimedVia: "link", bookingRef: "94204472", property: {}, geo: near }), { ok: false, status: 403, reason: "qr" });
+});
+
+test("buildCheckinRows: 予約の自動特定の結果を備考の末尾に足す（位置情報のみの印の後）", () => {
+  const { input } = parseCheckinInput(payload({ geo: { status: "ok", lat: PLACE.lat, lng: PLACE.lng, accuracy: 20 } }));
+  const [geoRow] = buildCheckinRows(input!, { id: "351180", name: "x", ...PLACE }, "C1", ["l"], "t", "geo", BOOKING_AUTO_NONE_NOTE);
+  assert.equal(geoRow[13], `宿泊者1/1 顔+身分証・画面内カメラ・国内住所あり・${GEO_ENTRY_NOTE}・${BOOKING_AUTO_NONE_NOTE}`);
+  const [qrRow] = buildCheckinRows(input!, { id: "351180", name: "x", ...PLACE }, "C1", ["l"], "t", "qr", BOOKING_AUTO_FOUND_NOTE);
+  assert.equal(qrRow[13], `宿泊者1/1 顔+身分証・画面内カメラ・国内住所あり・${BOOKING_AUTO_FOUND_NOTE}`);
+  assert.equal(qrRow[3], "b:94204472");
 });
