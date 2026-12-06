@@ -91,7 +91,7 @@ function addDays(iso: string, days: number): string {
 }
 
 /** 受信時刻（JST）にその物件に滞在している予約を 1 つに決める。
- *  チェックイン日 ≤ 今日 ≤ チェックアウト日の行を予約番号→受付ID→日程でまとめる。境界の日は時刻で除く
+ *  予約番号→受付ID→日程で同じ予約の行をまとめ、チェックイン日 ≤ 今日 ≤ チェックアウト日の行を持つ予約を候補にする。境界の日は時刻で除く
  *  （12:00 以降は今日チェックアウトの予約＝退室済み、12:00 前は今日チェックインの予約＝未着）。
  *  残りがちょうど 1 件のときだけ特定する。日程が重なる予約が残る・退室日が分からず滞在中かもしれない別の予約がある、は特定しない。
  *  旅館業用で退室日が空の行は、チェックイン当日（12:00 以降）だけ候補になり、翌日から MAX_STAY_NIGHTS 日は「滞在中かもしれない」として他の予約の特定を止める */
@@ -99,32 +99,34 @@ export function resolveCurrentBooking(rows: RosterStay[], propertyName: string, 
   const name = normName(propertyName);
   if (!name) return { ok: false, reason: "none" };
   const { date: today, hour } = jstNow(now);
-  type Group = { booking: string; groupId: string; checkin: string; checkout: string; unknownOut: boolean };
+  // 予約番号→受付ID→日程で同じ予約の行をまとめ、日程の判定は行ごとに行う（日程変更で名簿を出し直した予約は日程の違う行を持つ）
+  type Group = { booking: string; groupId: string; known: { checkin: string; checkout: string }[]; unknownIns: string[] };
   const groups = new Map<string, Group>();
-  // 先に同じ予約の行をまとめ（退室日はどれかの行で分かればそれを使う）、その後で日程を判定する
   for (const r of rows) {
     if (normName(r.propertyName) !== name || !r.checkin || r.checkin > today) continue;
     if (r.checkout && r.checkout < r.checkin) continue;
-    const unknownOut = !r.checkout;
     const key = r.booking ? `b:${r.booking}` : r.groupId ? `g:${r.groupId}` : `d:${r.checkin}~${r.checkout}`;
-    const g = groups.get(key);
-    if (!g) {
-      groups.set(key, { booking: r.booking, groupId: r.groupId, checkin: r.checkin, checkout: r.checkout, unknownOut });
-    } else {
-      // 同じ予約の宿泊者ごとの行。日程は広い側に寄せ、退室日がどれかの行で分かればそれを使う
-      if (!g.groupId) g.groupId = r.groupId;
-      if (r.checkin < g.checkin) g.checkin = r.checkin;
-      if (r.checkout && (!g.checkout || r.checkout > g.checkout)) g.checkout = r.checkout;
-      g.unknownOut = !g.checkout;
-    }
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { booking: r.booking, groupId: r.groupId, known: [], unknownIns: [] }));
+    if (!g.groupId) g.groupId = r.groupId;
+    if (r.checkout) g.known.push({ checkin: r.checkin, checkout: r.checkout });
+    else g.unknownIns.push(r.checkin);
   }
-  const active = Array.from(groups.values()).filter((g) => (g.unknownOut ? addDays(g.checkin, MAX_STAY_NIGHTS) >= today : today <= g.checkout));
-  // 退室日が分からずチェックイン翌日以降の予約は、滞在中かどうか決められない → 他の予約も特定しない
-  if (active.some((g) => g.unknownOut && g.checkin < today)) return { ok: false, reason: "ambiguous" };
-  const list = active.filter((g) => {
-    if (hour < 12) return !(g.checkin === today && g.checkout !== today); // 今日チェックインの予約はまだ着いていない
-    return !(g.checkout === today && g.checkin !== today); // 今日チェックアウトの予約はもう出ている
-  });
+  type Stay = { booking: string; groupId: string; checkin: string; checkout: string };
+  const list: Stay[] = [];
+  for (const g of Array.from(groups.values())) {
+    // 退室日が空の行は、同じ予約でチェックイン日が同じ行に退室日があればそれに従う（違う日程の行の退室日は当てない）
+    const unknown = g.unknownIns.filter((c) => !g.known.some((k) => k.checkin === c) && addDays(c, MAX_STAY_NIGHTS) >= today);
+    // 退室日が分からずチェックイン翌日以降の行がある → 滞在中かどうか決められないので、どの予約も特定しない
+    if (unknown.some((c) => c < today)) return { ok: false, reason: "ambiguous" };
+    const spans = [...g.known.filter((k) => k.checkin <= today && today <= k.checkout), ...unknown.map((c) => ({ checkin: c, checkout: "" }))]
+      .filter((k) => (hour < 12
+        ? !(k.checkin === today && k.checkout !== today) // 今日チェックインの予約はまだ着いていない
+        : !(k.checkout === today && k.checkin !== today))); // 今日チェックアウトの予約はもう出ている
+    if (spans.length === 0) continue;
+    const span = spans.reduce((a, b) => ({ checkin: a.checkin < b.checkin ? a.checkin : b.checkin, checkout: !a.checkout || !b.checkout ? "" : a.checkout > b.checkout ? a.checkout : b.checkout }));
+    list.push({ booking: g.booking, groupId: g.groupId, ...span });
+  }
   if (list.length === 0) return { ok: false, reason: "none" };
   if (list.length !== 1) return { ok: false, reason: "ambiguous" };
   const f = list[0];

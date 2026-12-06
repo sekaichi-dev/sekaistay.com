@@ -118,6 +118,15 @@ test("退室日が分からない行（旅館業用で退室時刻なし）: チ
   const pastMixed = [stay({ booking: "111", checkin: "2026-12-01", checkout: "" }), stay({ booking: "111", checkin: "2026-12-01", checkout: "2026-12-03" }), stay({ booking: "222", checkin: "2026-12-05", checkout: "2026-12-08" })];
   const r2 = resolveCurrentBooking(pastMixed, P, at("2026-12-06T16:00:00"));
   assert.equal(r2.ok && r2.booking, "222");
+  // 日程変更で出し直した行（退室日不明）に旧日程の退室日を当てない → 滞在中かもしれないので特定しない
+  const changed = [stay({ booking: "111", checkin: "2026-12-01", checkout: "2026-12-03" }), stay({ booking: "111", checkin: "2026-12-05", checkout: "" }), stay({ booking: "222", checkin: "2026-12-06", checkout: "2026-12-08" })];
+  assert.deepEqual(resolveCurrentBooking(changed, P, at("2026-12-06T16:00:00")), { ok: false, reason: "ambiguous" });
+});
+
+test("日程変更の前後の行の間の日は、その予約を滞在中とみなさない", () => {
+  const rows = [stay({ booking: "111", checkin: "2026-12-01", checkout: "2026-12-03" }), stay({ booking: "111", checkin: "2026-12-10", checkout: "2026-12-12" }), stay({ booking: "222", checkin: "2026-12-05", checkout: "2026-12-08" })];
+  const r = resolveCurrentBooking(rows, P, at("2026-12-06T16:00:00"));
+  assert.equal(r.ok && r.booking, "222");
 });
 
 test("rosterStaysFromRanges: 民泊用 B/J:L/Q/U の列を行に直す（途中の空行もずれない）", () => {
