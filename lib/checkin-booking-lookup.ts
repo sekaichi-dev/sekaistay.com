@@ -85,7 +85,8 @@ const normName = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** 受信時刻（JST）にその物件に滞在している予約を 1 つに決める。
  *  チェックイン日 ≤ 今日 ≤ チェックアウト日（チェックアウト日が無い行はチェックイン日当日だけ）の行を予約番号→受付ID→日程でまとめる。
- *  2 件以上なら 12:00 前は今日チェックアウトの予約、12:00 以降は今日チェックインの予約を選ぶ。それでも 1 件に決まらなければ特定しない */
+ *  12:00 以降は今日チェックアウトの予約、12:00 前は今日チェックインの予約を除き、それでも 2 件以上なら
+ *  12:00 前は今日チェックアウトの予約、12:00 以降は今日チェックインの予約を選ぶ。1 件に決まらなければ特定しない */
 export function resolveCurrentBooking(rows: RosterStay[], propertyName: string, now: Date): CurrentBooking {
   const name = normName(propertyName);
   if (!name) return { ok: false, reason: "none" };
@@ -106,7 +107,11 @@ export function resolveCurrentBooking(rows: RosterStay[], propertyName: string, 
       if (checkout > g.checkout) g.checkout = checkout;
     }
   }
-  let list = Array.from(groups.values());
+  // 境界の日は件数に関係なく時刻で除く: 12:00 以降は今日チェックアウトの予約（退室済み）、12:00 前は今日チェックインの予約（未着）。
+  // 次の客の名簿がまだ無いときに前の客の番号を「自動特定」として入れない（Opus レビュー P2）。除いて 0 件なら要確認に回す
+  let list = Array.from(groups.values()).filter((g) => (hour < 12
+    ? !(g.checkin === today && g.checkout !== today)
+    : !(g.checkout === today && g.checkin !== today)));
   if (list.length === 0) return { ok: false, reason: "none" };
   if (list.length > 1) {
     list = hour < 12 ? list.filter((g) => g.checkout === today) : list.filter((g) => g.checkin === today);
