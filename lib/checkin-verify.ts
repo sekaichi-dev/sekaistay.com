@@ -1,7 +1,8 @@
-// チェックイン時の本人確認 — 室内 QR、または予約ごとのリンクから送られた「顔＋身分証」の自撮りの受付。
-// QR の URL は /c/<物件ID>?k=<鍵>。鍵を検証して httpOnly Cookie に移し、/checkin/<物件ID>（鍵なし URL）へ転送する。
-// 予約ごとのリンク（2026-10-19・保健所了承済み）は /c/<物件ID>?b=<予約ID>&k=<予約鍵>。メッセージで送るので「室内にしか無い」証拠にならない。
-// 代わりに位置情報を必須にし、物件から GEO_NEAR_M 以内で送られたものだけ受ける（QR は位置情報が任意のまま）。
+// チェックイン時の本人確認 — 「顔＋身分証」の自撮りの受付。入口は 3 つ:
+// ①室内 QR・室内タブレット /c/<物件ID>?k=<鍵> ②予約ごとのリンク /c/<物件ID>?b=<予約ID>&k=<予約鍵>（2026-10-19・保健所了承済み）
+// ①②は鍵を検証して httpOnly Cookie に移し、/checkin/<物件ID>（鍵なし URL）へ転送する。
+// ②はメッセージで送るので「室内にしか無い」証拠にならず、位置情報を必須にして物件から GEO_NEAR_M 以内だけ受ける（①は任意）。
+// ③位置情報のみ（2026-12-06）: Cookie が無い・切れた端末（開きっぱなしの室内タブレット）向け。②と同じ位置の条件で受ける。
 // 鍵入りの URL ではページを描画しないので、解析・広告タグに鍵が渡らない（Codex P1・2026-10-12）。
 // 保健所要件（Yugo 2026-10-12）: ①宿泊者全員分 ②顔と身分証が読める・外国人は旅券の顔写真ページも別に撮る
 // ③物件で撮った証明（室内 QR からしか入れない・位置情報と日時・その場撮影のみ）④照合してから入室 ⑤3 年保存。
@@ -77,8 +78,14 @@ export function bookingCookieValue(propertyId: string, bookingId: string, key: s
   return `${propertyId}:${bookingId}:${key}`;
 }
 
-/** どの入口から来たか。link は予約が決まっていて、位置情報が必須 */
-export type CheckinAccess = { via: "qr" } | { via: "link"; bookingId: string };
+/** どの入口から来たか。link は予約が決まっていて、位置情報が必須。geo は Cookie から作らない（Cookie 無し＋物件に位置ありのときだけ） */
+export type CheckinAccess = { via: "qr" } | { via: "link"; bookingId: string } | { via: "geo" };
+export type CheckinVia = CheckinAccess["via"];
+
+/** 本人確認シート P 列「入口」 */
+export function entryLabel(via: CheckinVia): string {
+  return via === "link" ? "予約リンク" : via === "geo" ? "位置情報" : "室内QR";
+}
 
 export interface CheckinSecrets {
   /** 室内 QR の秘密（CHECKIN_QR_SECRET） */
@@ -235,6 +242,37 @@ export function checkGeoNear(geo: GeoInput, place: { lat?: number; lng?: number 
   return d <= GEO_NEAR_M ? "near" : "far";
 }
 
+export type EntryRejectReason = "qr" | "stale" | "geoMissing" | "geoEntryMissing" | "geoCoarse" | "geoFar";
+export type EntryDecision =
+  | { ok: true; access: CheckinAccess }
+  | { ok: false; status: 403 | 409 | 422; reason: EntryRejectReason; geo?: GeoNear };
+
+/** 送信を受ける入口の判定。access は Cookie から読んだもの、claimedVia は画面が送ってきた入口、property は有効な物件（無ければ undefined）。
+ *  Cookie が無いとき、画面が予約リンクなら拒否（別の予約へ写真を付けない）。それ以外は物件に位置があれば③位置情報のみで判定する。 */
+export function decideCheckinEntry(args: {
+  access: CheckinAccess | null; claimedVia: unknown; bookingRef: string; property: { lat?: number; lng?: number } | undefined; geo: GeoInput;
+}): EntryDecision {
+  const { access, bookingRef, property, geo } = args;
+  const claimedVia: CheckinVia = args.claimedVia === "link" ? "link" : args.claimedVia === "geo" ? "geo" : "qr";
+  if (access) {
+    // Cookie はブラウザで 1 つ。画面を開いた後に別の予約のリンク（や QR）を開くと入れ替わるので、
+    // 画面の入口と予約が今の Cookie と同じときだけ受ける（違う予約に写真を付けない・Codex P2）。位置情報の画面は室内の印でも受ける
+    const sameVia = claimedVia === access.via || (claimedVia === "geo" && access.via === "qr");
+    if (!sameVia || (access.via === "link" && bookingRef !== access.bookingId)) return { ok: false, status: 409, reason: "stale" };
+  } else if (claimedVia === "link") {
+    return { ok: false, status: 403, reason: "qr" };
+  }
+  if (!property) return { ok: false, status: 403, reason: "qr" };
+  const via: CheckinVia = access ? access.via : "geo";
+  if (via === "qr") return { ok: true, access: access! };
+  // 物件の位置が物件マスタに無いと距離を判定できない（撮影ページも出していない）
+  if (property.lat === undefined || property.lng === undefined) return { ok: false, status: 403, reason: "qr" };
+  const near = checkGeoNear(geo, property);
+  if (near === "near") return { ok: true, access: access ?? { via: "geo" } };
+  const reason: EntryRejectReason = near === "missing" ? (via === "geo" ? "geoEntryMissing" : "geoMissing") : near === "coarse" ? "geoCoarse" : "geoFar";
+  return { ok: false, status: 422, reason, geo: near };
+}
+
 /** 位置情報の記録文。取得結果だけを残す（距離は「物件からの距離m」列）。 */
 export function geoLabel(geo: GeoInput): string {
   switch (geo.status) {
@@ -309,7 +347,7 @@ export function buildCheckinRows(
     "",
     photoNote(input, ref),
     receiptId,
-    via === "link" ? "予約リンク" : "室内QR",
+    entryLabel(via),
     distance !== undefined ? String(distance) : "",
   ]);
 }
