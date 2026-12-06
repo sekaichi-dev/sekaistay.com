@@ -51,6 +51,13 @@ test("同日入れ替え: 12:00 前は今日チェックアウト、12:00 以降
   assert.equal(pm.ok && pm.booking, "222");
 });
 
+test("日程が重なる予約が残るときは時刻で選ばず特定しない（名簿の重複・予約変更）", () => {
+  const rows = [stay({ booking: "111", checkin: "2026-12-04", checkout: "2026-12-08" }), stay({ booking: "222", checkin: "2026-12-05", checkout: "2026-12-07" })];
+  assert.deepEqual(resolveCurrentBooking(rows, P, at("2026-12-06T15:00:00")), { ok: false, reason: "ambiguous" });
+  const turnoverPlusOverlap = [stay({ booking: "111", checkin: "2026-12-03", checkout: "2026-12-08" }), stay({ booking: "222", checkin: "2026-12-06", checkout: "2026-12-09" })];
+  assert.deepEqual(resolveCurrentBooking(turnoverPlusOverlap, P, at("2026-12-06T15:00:00")), { ok: false, reason: "ambiguous" });
+});
+
 test("同日入れ替えでも決まらない（同じ日に 2 予約が入室）は ambiguous", () => {
   const rows = [stay({ booking: "111", checkin: "2026-12-06", checkout: "2026-12-07" }), stay({ booking: "222", checkin: "2026-12-06", checkout: "2026-12-08" })];
   assert.deepEqual(resolveCurrentBooking(rows, P, at("2026-12-06T15:00:00")), { ok: false, reason: "ambiguous" });
@@ -90,9 +97,23 @@ test("別物件の行が混ざっても対象物件だけで決める（物件�
 test("日付が空・不正な行は無視する（チェックアウトが無い行はチェックイン当日だけ）", () => {
   assert.deepEqual(resolveCurrentBooking([stay({ checkin: "" })], P, at("2026-12-06T16:00:00")), { ok: false, reason: "none" });
   assert.deepEqual(resolveCurrentBooking([stay({ checkout: "2026-12-01" })], P, at("2026-12-06T16:00:00")), { ok: false, reason: "none" });
+});
+
+test("退室日が分からない行（旅館業用で退室時刻なし）: チェックイン当日の午後だけ候補・翌日以降は他の予約も特定しない", () => {
   const noOut = [stay({ checkin: "2026-12-06", checkout: "" })];
-  assert.equal(resolveCurrentBooking(noOut, P, at("2026-12-06T16:00:00")).ok, true);
-  assert.equal(resolveCurrentBooking(noOut, P, at("2026-12-07T10:00:00")).ok, false);
+  const r = resolveCurrentBooking(noOut, P, at("2026-12-06T16:00:00"));
+  assert.equal(r.ok && r.booking, "94204472");
+  assert.deepEqual(resolveCurrentBooking(noOut, P, at("2026-12-06T10:00:00")), { ok: false, reason: "none" });
+  assert.deepEqual(resolveCurrentBooking(noOut, P, at("2026-12-07T16:00:00")), { ok: false, reason: "ambiguous" });
+  // 退室日不明の前の予約が残っていると、今日チェックインの予約も決めない
+  const withNext = [stay({ booking: "111", checkin: "2026-12-04", checkout: "" }), stay({ booking: "222", checkin: "2026-12-06", checkout: "2026-12-08" })];
+  assert.deepEqual(resolveCurrentBooking(withNext, P, at("2026-12-06T16:00:00")), { ok: false, reason: "ambiguous" });
+  // 90 日より前の退室日不明の行は止めない
+  const old = [stay({ booking: "111", checkin: "2026-08-01", checkout: "" }), stay({ booking: "222", checkin: "2026-12-05", checkout: "2026-12-08" })];
+  assert.equal(resolveCurrentBooking(old, P, at("2026-12-06T16:00:00")).ok, true);
+  // 同じ予約の別の行に退室日があればそれを使う
+  const mixed = [stay({ checkin: "2026-12-04", checkout: "" }), stay({ checkin: "2026-12-04", checkout: "2026-12-08" })];
+  assert.equal(resolveCurrentBooking(mixed, P, at("2026-12-06T16:00:00")).ok, true);
 });
 
 test("rosterStaysFromRanges: 民泊用 B/J:L/Q/U の列を行に直す（途中の空行もずれない）", () => {

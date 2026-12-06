@@ -10,7 +10,7 @@ export interface RosterStay {
   propertyName: string;
   /** yyyy-mm-dd */
   checkin: string;
-  /** yyyy-mm-dd。旅館業用で退室時刻の入力が無い行は ""（チェックイン当日だけ滞在中とみなす） */
+  /** yyyy-mm-dd。旅館業用で退室時刻の入力が無い行は ""（退室日不明） */
   checkout: string;
   /** 予約番号（`b:` は外す）。無ければ "" */
   booking: string;
@@ -83,39 +83,48 @@ export type CurrentBooking =
 
 const normName = (s: string) => s.replace(/\s+/g, " ").trim();
 
+/** 名簿フォームが受ける最長の泊数（parseRegisterInput）。退室日が分からない行は、チェックイン日からこの日数まで滞在中かもしれないとみなす */
+const MAX_STAY_NIGHTS = 90;
+
+function addDays(iso: string, days: number): string {
+  return new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
 /** 受信時刻（JST）にその物件に滞在している予約を 1 つに決める。
- *  チェックイン日 ≤ 今日 ≤ チェックアウト日（チェックアウト日が無い行はチェックイン日当日だけ）の行を予約番号→受付ID→日程でまとめる。
- *  12:00 以降は今日チェックアウトの予約、12:00 前は今日チェックインの予約を除き、それでも 2 件以上なら
- *  12:00 前は今日チェックアウトの予約、12:00 以降は今日チェックインの予約を選ぶ。1 件に決まらなければ特定しない */
+ *  チェックイン日 ≤ 今日 ≤ チェックアウト日の行を予約番号→受付ID→日程でまとめる。境界の日は時刻で除く
+ *  （12:00 以降は今日チェックアウトの予約＝退室済み、12:00 前は今日チェックインの予約＝未着）。
+ *  残りがちょうど 1 件のときだけ特定する。日程が重なる予約が残る・退室日が分からず滞在中かもしれない別の予約がある、は特定しない。
+ *  旅館業用で退室日が空の行は、チェックイン当日（12:00 以降）だけ候補になり、翌日から MAX_STAY_NIGHTS 日は「滞在中かもしれない」として他の予約の特定を止める */
 export function resolveCurrentBooking(rows: RosterStay[], propertyName: string, now: Date): CurrentBooking {
   const name = normName(propertyName);
   if (!name) return { ok: false, reason: "none" };
   const { date: today, hour } = jstNow(now);
-  const groups = new Map<string, { booking: string; groupId: string; checkin: string; checkout: string }>();
+  type Group = { booking: string; groupId: string; checkin: string; checkout: string; unknownOut: boolean };
+  const groups = new Map<string, Group>();
   for (const r of rows) {
-    if (normName(r.propertyName) !== name || !r.checkin) continue;
-    const checkout = r.checkout || r.checkin;
-    if (checkout < r.checkin || r.checkin > today || today > checkout) continue;
+    if (normName(r.propertyName) !== name || !r.checkin || r.checkin > today) continue;
+    const unknownOut = !r.checkout;
+    if (unknownOut ? addDays(r.checkin, MAX_STAY_NIGHTS) < today : r.checkout < r.checkin || today > r.checkout) continue;
     const key = r.booking ? `b:${r.booking}` : r.groupId ? `g:${r.groupId}` : `d:${r.checkin}~${r.checkout}`;
     const g = groups.get(key);
     if (!g) {
-      groups.set(key, { booking: r.booking, groupId: r.groupId, checkin: r.checkin, checkout });
+      groups.set(key, { booking: r.booking, groupId: r.groupId, checkin: r.checkin, checkout: r.checkout, unknownOut });
     } else {
-      // 同じ予約の宿泊者ごとの行。日程は広い側に寄せる
+      // 同じ予約の宿泊者ごとの行。日程は広い側に寄せ、退室日がどれかの行で分かればそれを使う
       if (!g.groupId) g.groupId = r.groupId;
       if (r.checkin < g.checkin) g.checkin = r.checkin;
-      if (checkout > g.checkout) g.checkout = checkout;
+      if (r.checkout && (!g.checkout || r.checkout > g.checkout)) g.checkout = r.checkout;
+      g.unknownOut = !g.checkout;
     }
   }
-  // 境界の日は件数に関係なく時刻で除く: 12:00 以降は今日チェックアウトの予約（退室済み）、12:00 前は今日チェックインの予約（未着）。
-  // 次の客の名簿がまだ無いときに前の客の番号を「自動特定」として入れない（Opus レビュー P2）。除いて 0 件なら要確認に回す
-  let list = Array.from(groups.values()).filter((g) => (hour < 12
-    ? !(g.checkin === today && g.checkout !== today)
-    : !(g.checkout === today && g.checkin !== today)));
+  // 退室日が分からずチェックイン翌日以降の予約は、滞在中かどうか決められない → 他の予約も特定しない
+  if (Array.from(groups.values()).some((g) => g.unknownOut && g.checkin < today)) return { ok: false, reason: "ambiguous" };
+  const list = Array.from(groups.values()).filter((g) => {
+    if (hour < 12) return !(g.checkin === today && g.checkout !== today); // 今日チェックインの予約はまだ着いていない
+    return !(g.checkout === today && g.checkin !== today); // 今日チェックアウトの予約はもう出ている
+  });
   if (list.length === 0) return { ok: false, reason: "none" };
-  if (list.length > 1) {
-    list = hour < 12 ? list.filter((g) => g.checkout === today) : list.filter((g) => g.checkin === today);
-  }
   if (list.length !== 1) return { ok: false, reason: "ambiguous" };
-  return { ok: true, ...list[0] };
+  const f = list[0];
+  return { ok: true, booking: f.booking, groupId: f.groupId, checkin: f.checkin, checkout: f.checkout };
 }
