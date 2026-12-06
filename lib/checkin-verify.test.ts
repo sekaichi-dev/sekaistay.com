@@ -5,7 +5,7 @@ const {
   roomKey, verifyRoomKey, checkinUrl, parseCheckinInput, parseCheckinGuest, parseGeo, buildCheckinRows, bookingCell,
   listCheckinPhotos, photoNote, makeCheckinReceiptId, checkinPhotoBaseName, checkinCookieValue, bookingCookieValue, readCheckinAccess,
   bookingKey, verifyBookingKey, bookingCheckinUrl, distanceM, geoDistance, checkGeoNear, GEO_NEAR_M,
-  CHECKIN_SHEET_HEADER, MAX_CHECKIN_GUESTS, checkinCookieMaxAge, entryLabel, decideCheckinEntry,
+  CHECKIN_SHEET_HEADER, MAX_CHECKIN_GUESTS, checkinCookieMaxAge, entryLabel, decideCheckinEntry, GEO_ENTRY_NOTE,
 } = await import("./checkin-verify.ts");
 
 const SECRET = "test-secret";
@@ -222,6 +222,34 @@ test("entryLabel: P 列の入口は 室内QR / 予約リンク / 位置情報", 
   const [row] = buildCheckinRows(input!, { id: "351180", name: "x", ...PLACE }, "C1", ["l"], "t", "geo");
   assert.equal(row[15], "位置情報");
   assert.equal(row[16], "0");
+  assert.equal(row[11], ""); // 判定は人が入れる
+  assert.ok(row[13].endsWith(`・${GEO_ENTRY_NOTE}`), row[13]);
+  assert.equal(GEO_ENTRY_NOTE, "入口の印なし（位置情報のみ）・要確認");
+  const [qrRow] = buildCheckinRows(input!, { id: "351180", name: "x", ...PLACE }, "C1", ["l"], "t", "qr");
+  assert.ok(!qrRow[13].includes(GEO_ENTRY_NOTE));
+});
+
+test("decideCheckinEntry: Cookie 無しは位置が取れない・粗い・遠い・物件の位置が無いとき必ず拒否（QR の「位置は任意」が漏れない）", () => {
+  const ok = (accuracy: number | undefined, dLat = 0) => ({ status: "ok" as const, lat: PLACE.lat + dLat, lng: PLACE.lng, accuracy });
+  const geos = [
+    { status: "denied" as const }, { status: "unavailable" as const }, { status: "skipped" as const },
+    ok(undefined), ok(501), ok(10, 0.0046), ok(10, 1),
+  ];
+  for (const claimedVia of ["qr", "geo", "link", undefined, "x"]) {
+    for (const geo of geos) {
+      for (const property of [PLACE, {}, { lat: PLACE.lat }, undefined]) {
+        const d = decideCheckinEntry({ access: null, claimedVia, bookingRef: "1", property, geo });
+        assert.equal(d.ok, false, JSON.stringify({ claimedVia, geo, property }));
+      }
+    }
+    // 位置が取れて近くても、物件の位置が無ければ受けない
+    for (const property of [{}, { lat: PLACE.lat }, { lng: PLACE.lng }, undefined]) {
+      assert.equal(decideCheckinEntry({ access: null, claimedVia, bookingRef: "1", property, geo: ok(10) }).ok, false);
+    }
+  }
+  // Cookie 無しで受かるのは「近い・誤差 500m 以内・物件の位置あり」の位置情報入口だけ
+  const d = decideCheckinEntry({ access: null, claimedVia: "qr", bookingRef: "1", property: PLACE, geo: ok(500, 0.004) });
+  assert.deepEqual(d, { ok: true, access: { via: "geo" } });
 });
 
 test("readCheckinAccess: Cookie から位置情報の入口は作られない", () => {

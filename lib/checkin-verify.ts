@@ -242,6 +242,9 @@ export function checkGeoNear(geo: GeoInput, place: { lat?: number; lng?: number 
   return d <= GEO_NEAR_M ? "near" : "far";
 }
 
+/** 位置情報のみの入口は鍵の印が無い（端末が申告した位置だけ）。室内 QR と同じ扱いにせず、人が確認する印を備考に残す */
+export const GEO_ENTRY_NOTE = "入口の印なし（位置情報のみ）・要確認";
+
 export type EntryRejectReason = "qr" | "stale" | "geoMissing" | "geoEntryMissing" | "geoCoarse" | "geoFar";
 export type EntryDecision =
   | { ok: true; access: CheckinAccess }
@@ -345,7 +348,7 @@ export function buildCheckinRows(
     photoLinks[i] || "",
     "",
     "",
-    photoNote(input, ref),
+    via === "geo" ? `${photoNote(input, ref)}・${GEO_ENTRY_NOTE}` : photoNote(input, ref),
     receiptId,
     entryLabel(via),
     distance !== undefined ? String(distance) : "",

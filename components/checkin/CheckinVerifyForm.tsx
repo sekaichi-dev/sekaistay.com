@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compressImage, readIntoMemory, reportFailure, uploadPhoto } from "@/components/guest-register/photo-upload";
+import { CHECKIN_INVALID_RETRY_MS, CHECKIN_KIOSK_BACK_SEC, kioskBackTick, shouldAutoBack, shouldRetryInvalid, shouldRetryWithGeo } from "@/lib/checkin-kiosk";
 
 type Lang = "ja" | "en" | "ko" | "zh";
 type Kind = "selfie" | "passport";
@@ -33,6 +34,7 @@ const T: Record<Lang, {
   step3: string; consent: string; submit: string; submitting: string;
   doneTitle: string; doneBody: string; receipt: string;
   invalidTitle: string; invalidBody: string; reload: string;
+  home: string; confirmHome: string; kioskNext: string; kioskAutoBack: (s: number) => string;
   errBooking: string; errName: (n: number) => string; errResidence: (n: number) => string; errSelfie: (n: number) => string; errPassport: (n: number) => string;
   errConsent: string; errUnreadable: string; errTooLarge: string; errUpload: string; errSubmit: string;
   legal: string;
@@ -61,7 +63,7 @@ const T: Record<Lang, {
     step3: "送信", consent: "写真は宿泊者名簿とともに3年間保管され、行政機関の求めに応じて提示されることに同意します。",
     submit: "送信する", submitting: "送信中…",
     doneTitle: "本人確認を受け付けました", doneBody: "ご協力ありがとうございます。どうぞごゆっくりお過ごしください。", receipt: "受付番号",
-    invalidTitle: "このQRコード・リンクは無効です", invalidBody: "お部屋のタブレットの場合は、下のボタンで再読み込みしてください。ご案内したリンクの場合は、もう一度開いてください。解決しない場合は運営までご連絡ください。", reload: "再読み込み",
+    invalidTitle: "このQRコード・リンクは無効です", invalidBody: "お部屋のタブレットの場合は、下のボタンで再読み込みしてください。ご案内したリンクの場合は、もう一度開いてください。解決しない場合は運営までご連絡ください。", reload: "もう一度試す", home: "最初の画面に戻る", confirmHome: "入力中の内容と写真が消えます。最初の画面に戻りますか？", kioskNext: "次の方へ", kioskAutoBack: (s: number) => `${s}秒後に最初の画面に戻ります。`,
     errBooking: "予約番号、または姓と到着日を入力してください",
     errName: (n) => `宿泊者 ${n}: 氏名を入力してください`, errResidence: (n) => `宿泊者 ${n}: お住まいを選択してください`,
     errSelfie: (n) => `宿泊者 ${n}: 顔＋身分証の写真を撮影してください`, errPassport: (n) => `宿泊者 ${n}: パスポートの顔写真ページを撮影してください`,
@@ -94,7 +96,7 @@ const T: Record<Lang, {
     step3: "Send", consent: "I agree that these photos are kept with the guest register for 3 years and shown to authorities on request.",
     submit: "Send", submitting: "Sending…",
     doneTitle: "ID check received", doneBody: "Thank you. Enjoy your stay.", receipt: "Receipt number",
-    invalidTitle: "This QR code or link is not valid", invalidBody: "If you are using the tablet in your room, please tap the button below to reload. If you opened a link we sent you, please open it again. If it still fails, please contact us.", reload: "Reload",
+    invalidTitle: "This QR code or link is not valid", invalidBody: "If you are using the tablet in your room, please tap the button below to reload. If you opened a link we sent you, please open it again. If it still fails, please contact us.", reload: "Try again", home: "Back to start", confirmHome: "Your entries and photos will be cleared. Go back to the start screen?", kioskNext: "Next guest", kioskAutoBack: (s: number) => `Returning to the start screen in ${s} seconds.`,
     errBooking: "Enter your booking number, or your last name and arrival date",
     errName: (n) => `Guest ${n}: please enter the full name`, errResidence: (n) => `Guest ${n}: please select where you live`,
     errSelfie: (n) => `Guest ${n}: please take the face + ID photo`, errPassport: (n) => `Guest ${n}: please photograph the passport photo page`,
@@ -127,7 +129,7 @@ const T: Record<Lang, {
     step3: "전송", consent: "사진이 숙박자 명부와 함께 3년간 보관되며 행정기관의 요청 시 제시되는 것에 동의합니다.",
     submit: "전송", submitting: "전송 중…",
     doneTitle: "본인 확인을 접수했습니다", doneBody: "협조해 주셔서 감사합니다. 편안한 시간 보내세요.", receipt: "접수번호",
-    invalidTitle: "이 QR 코드 또는 링크는 유효하지 않습니다", invalidBody: "객실의 태블릿을 이용 중이시면 아래 버튼으로 새로고침해 주세요. 안내해 드린 링크라면 다시 열어 주세요. 해결되지 않으면 운영팀에 연락해 주세요.", reload: "새로고침",
+    invalidTitle: "이 QR 코드 또는 링크는 유효하지 않습니다", invalidBody: "객실의 태블릿을 이용 중이시면 아래 버튼으로 새로고침해 주세요. 안내해 드린 링크라면 다시 열어 주세요. 해결되지 않으면 운영팀에 연락해 주세요.", reload: "다시 시도", home: "처음 화면으로", confirmHome: "입력한 내용과 사진이 지워집니다. 처음 화면으로 돌아갈까요?", kioskNext: "다음 분", kioskAutoBack: (s: number) => `${s}초 후 처음 화면으로 돌아갑니다.`,
     errBooking: "예약번호 또는 성과 도착일을 입력하세요",
     errName: (n) => `투숙객 ${n}: 이름을 입력하세요`, errResidence: (n) => `투숙객 ${n}: 거주지를 선택하세요`,
     errSelfie: (n) => `투숙객 ${n}: 얼굴＋신분증 사진을 촬영하세요`, errPassport: (n) => `투숙객 ${n}: 여권 사진면을 촬영하세요`,
@@ -160,7 +162,7 @@ const T: Record<Lang, {
     step3: "发送", consent: "我同意照片与住宿者名簿一同保存3年，并应行政机关要求出示。",
     submit: "发送", submitting: "发送中…",
     doneTitle: "已受理身份核验", doneBody: "感谢配合，祝您入住愉快。", receipt: "受理编号",
-    invalidTitle: "此二维码或链接无效", invalidBody: "如使用房间内的平板电脑，请点击下方按钮重新加载。如是我们发送的链接，请重新打开。若仍无法使用，请联系我们。", reload: "重新加载",
+    invalidTitle: "此二维码或链接无效", invalidBody: "如使用房间内的平板电脑，请点击下方按钮重新加载。如是我们发送的链接，请重新打开。若仍无法使用，请联系我们。", reload: "重试", home: "返回初始画面", confirmHome: "已输入的内容和照片将被清除。要返回初始画面吗？", kioskNext: "下一位", kioskAutoBack: (s: number) => `${s}秒后返回初始画面。`,
     errBooking: "请输入预订号，或姓氏和到达日期",
     errName: (n) => `住客 ${n}: 请输入姓名`, errResidence: (n) => `住客 ${n}: 请选择居住地`,
     errSelfie: (n) => `住客 ${n}: 请拍摄脸部＋证件照片`, errPassport: (n) => `住客 ${n}: 请拍摄护照照片页`,
@@ -320,6 +322,7 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
   // Cookie が無い「位置情報のみ」の入口（予約の入力は QR と同じ・位置情報は必須）
   const viaGeo = !viaLink && !!props.geoRequired;
   const geoRequired = viaLink || viaGeo;
+  const via = viaLink ? "link" : viaGeo ? "geo" : "qr";
   useEffect(() => { setLang(detectLang()); }, []);
   const t = T[lang];
 
@@ -336,6 +339,46 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
   const [receiptId, setReceiptId] = useState("");
   const [cameraApi, setCameraApi] = useState(true);
   useEffect(() => { setCameraApi(hasCameraApi()); }, []);
+  const [backIn, setBackIn] = useState(0);
+
+  // 最初の画面を取り直す（Cookie の有無で入口を決め直す）。物件 ID が無い無効画面はその場で読み直す
+  const goStart = useCallback(() => {
+    if (props.propertyId) window.location.assign(`/checkin/${encodeURIComponent(props.propertyId)}`);
+    else window.location.reload();
+  }, [props.propertyId]);
+
+  // 無効画面: 開いたままのタブレットが自分で戻れるよう、再表示（画面復帰・戻る）と表示中 60 秒おきに取り直す
+  useEffect(() => {
+    if (!props.invalid) return;
+    const loadedAt = Date.now();
+    const retry = () => { if (document.visibilityState === "visible" && shouldRetryInvalid(Date.now(), loadedAt)) window.location.reload(); };
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted) window.location.reload(); };
+    const timer = window.setInterval(retry, CHECKIN_INVALID_RETRY_MS);
+    document.addEventListener("visibilitychange", retry);
+    window.addEventListener("pageshow", onShow);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", retry);
+      window.removeEventListener("pageshow", onShow);
+    };
+  }, [props.invalid]);
+
+  // 室内の端末では完了画面を一定時間で閉じて空のフォームへ戻す（次の人に前の人の完了画面を見せない。名簿の共有端末と同じ考え方）
+  useEffect(() => {
+    if (!receiptId || !shouldAutoBack(via)) return;
+    const id = window.setTimeout(() => {
+      const { remaining, reset } = kioskBackTick(backIn);
+      if (reset) goStart(); else setBackIn(remaining);
+    }, 1000);
+    return () => window.clearTimeout(id);
+  }, [receiptId, via, backIn, goStart]);
+
+  const dirty = !!(bookingRef || lastName || arrivalDate || consent || guests.length > 1
+    || guests.some((g) => g.name || g.jaResident !== null || g.selfie || g.passport));
+  function onLogo() {
+    if (!receiptId && !props.invalid && dirty && !window.confirm(t.confirmHome)) return;
+    goStart();
+  }
 
   const propertyLabel = useMemo(() => {
     if (!props.propertyName) return "";
@@ -360,7 +403,9 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
   const header = (
     <header className="bg-switch-charcoal">
       <div className="max-w-xl mx-auto px-5 py-4 flex items-center justify-between gap-4">
-        <img src="/images/switch/logo-lockup.png" alt="SEKAI STAY" className="h-[22px] w-auto invert shrink-0" />
+        <button type="button" onClick={onLogo} aria-label={t.home} className="shrink-0 p-1 -m-1">
+          <img src="/images/switch/logo-lockup.png" alt="SEKAI STAY" className="h-[22px] w-auto invert" />
+        </button>
         {langToggle}
       </div>
     </header>
@@ -374,7 +419,7 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
           <h1 className="text-[22px] font-bold text-switch-charcoal mb-3">{t.invalidTitle}</h1>
           <p className="text-[15px] text-switch-gray-dark leading-relaxed">{t.invalidBody}</p>
           <button type="button" onClick={() => window.location.reload()}
-            className="mt-6 rounded-switch-md bg-switch-charcoal px-5 py-3 text-[15px] font-semibold text-white">{t.reload}</button>
+            className="mt-8 w-full rounded-switch-md bg-switch-teal px-6 py-4 text-[17px] font-bold text-white hover:bg-switch-teal-deep transition-colors">↻ {t.reload}</button>
         </main>
       </div>
     );
@@ -457,20 +502,14 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
     if (v) { setError(v); return; }
     setSubmitting(true);
     try {
-      const geo = await getGeo(geoRequired);
-      if (geoRequired && geo.status !== "ok") {
-        setError(viaLink ? t.errGeo : t.errGeoEntry);
-        reportFailure("geo", geo.status.toUpperCase(), viaLink ? "checkin link" : "checkin geo", viaLink ? props.bookingId || "" : props.propertyId || "");
-        return;
-      }
-      const res = await fetch("/api/checkin-verify", {
+      const send = (sendVia: string, geo: Geo) => fetch("/api/checkin-verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           website: "",
           payload: {
             propertyId: props.propertyId,
-            via: viaLink ? "link" : viaGeo ? "geo" : "qr",
+            via: sendVia,
             bookingRef: viaLink ? props.bookingId : useName ? "" : bookingRef.trim(),
             lastName: !viaLink && useName ? lastName.trim() : "",
             arrivalDate: !viaLink && useName ? arrivalDate : "",
@@ -484,12 +523,36 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
             geo,
           },
         }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; receiptId?: string; error?: string };
+      }).then(async (res) => ({ res, data: (await res.json().catch(() => ({}))) as { ok?: boolean; receiptId?: string; error?: string; geo?: string } }));
+
+      const geo = await getGeo(geoRequired);
+      if (geoRequired && geo.status !== "ok") {
+        setError(viaLink ? t.errGeo : t.errGeoEntry);
+        reportFailure("geo", geo.status.toUpperCase(), viaLink ? "checkin link" : "checkin geo", viaLink ? props.bookingId || "" : props.propertyId || "");
+        return;
+      }
+      let { res, data } = await send(via, geo);
+      // 室内の印が切れていた・低精度の位置では足りなかった → 位置情報を高精度で取り直して 1 回だけ「位置情報のみ」で送り直す（入力と写真はそのまま）
+      if ((!res.ok || !data.ok) && shouldRetryWithGeo({ via, retried: false, status: res.status, geo: data.geo })) {
+        const precise = await getGeo(true);
+        if (precise.status !== "ok") {
+          setError(t.errGeoEntry);
+          reportFailure("geo", precise.status.toUpperCase(), "checkin geo retry", props.propertyId || "");
+          return;
+        }
+        ({ res, data } = await send("geo", precise));
+      }
       if (!res.ok || !data.ok) {
         setError(data.error || t.errSubmit);
         reportFailure("submit", data.error || `HTTP ${res.status}`, viaLink ? "checkin link" : viaGeo ? "checkin geo" : "checkin", viaLink ? props.bookingId || "" : bookingRef);
         return;
+      }
+      if (shouldAutoBack(via)) {
+        // 室内の端末: 送った写真のプレビューを画面の状態から消す（次の人に前の人の写真を残さない）
+        guests.forEach((g) => { if (g.selfie) URL.revokeObjectURL(g.selfie.previewUrl); if (g.passport) URL.revokeObjectURL(g.passport.previewUrl); });
+        setGuests([emptyGuest()]);
+        setBookingRef(""); setLastName(""); setArrivalDate(""); setConsent(false);
+        setBackIn(CHECKIN_KIOSK_BACK_SEC);
       }
       setReceiptId(data.receiptId || "");
     } catch (e) {
@@ -543,6 +606,13 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
             <p className="text-[15px] text-switch-charcoal leading-relaxed mb-4">{t.doneBody}</p>
             <p className="text-[13px] text-switch-gray-mid">{t.receipt}: <span className="font-mono-editorial text-switch-charcoal">{receiptId}</span></p>
           </div>
+          {shouldAutoBack(via) && (
+            <div className="mt-6">
+              <p className="text-[13px] text-switch-gray-mid leading-[1.8] mb-4">{t.kioskAutoBack(backIn)}</p>
+              <button type="button" onClick={goStart}
+                className="rounded-switch-md border border-switch-stone-border bg-white px-6 py-3 text-[14px] font-semibold text-switch-charcoal hover:bg-switch-stone-over transition-colors">{t.kioskNext}</button>
+            </div>
+          )}
         </main>
       </div>
     );
