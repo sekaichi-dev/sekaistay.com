@@ -4,9 +4,9 @@ import CheckinVerifyForm from "@/components/checkin/CheckinVerifyForm";
 import { fetchProperties } from "@/lib/guest-register";
 import { CHECKIN_COOKIE, checkinSecretsFromEnv, readCheckinAccess } from "@/lib/checkin-verify";
 
-// 撮影ページ。鍵は URL でなく /c/<物件ID>?k= が置いた httpOnly Cookie から読む。
-// Cookie が無い・鍵が合わない・物件が無い・秘密が未設定なら撮影ページを出さない（fail-closed）。
-// 予約ごとのリンクから来た場合、物件の位置（物件マスタ G・H 列）が無ければ距離を判定できないので出さない。
+// 撮影ページ。鍵は URL でなく /c/<物件ID> が置いた httpOnly Cookie から読む（室内 QR・予約ごとのリンク）。
+// Cookie が無い・合わないときは、物件の位置（物件マスタ G・H 列）があれば「位置情報のみ」の入口としてフォームを出す
+// （Cookie が切れた室内タブレットが再読み込みで戻れるように・2026-12-06）。物件が無い・位置が無い・秘密が未設定なら出さない（fail-closed）。
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
@@ -17,10 +17,11 @@ export const metadata: Metadata = {
 
 export default async function CheckinPage({ params }: { params: { propertyId: string } }) {
   const propertyId = (params.propertyId || "").trim();
-  const access = readCheckinAccess(cookies().get(CHECKIN_COOKIE)?.value, propertyId, checkinSecretsFromEnv());
+  const secrets = checkinSecretsFromEnv();
+  const access = readCheckinAccess(cookies().get(CHECKIN_COOKIE)?.value, propertyId, secrets);
 
-  let property: { id: string; name: string; nameEn: string; lat?: number } | undefined;
-  if (access) {
+  let property: { id: string; name: string; nameEn: string; lat?: number; lng?: number } | undefined;
+  if (propertyId && (secrets.room || secrets.link)) {
     try {
       property = (await fetchProperties()).find((p) => p.id === propertyId && p.active);
     } catch (e) {
@@ -28,13 +29,15 @@ export default async function CheckinPage({ params }: { params: { propertyId: st
     }
   }
 
-  if (!access || !property || (access.via === "link" && property.lat === undefined)) return <CheckinVerifyForm invalid />;
+  const hasPlace = property?.lat !== undefined && property?.lng !== undefined;
+  if (!property || ((!access || access.via === "link") && !hasPlace)) return <CheckinVerifyForm invalid />;
   return (
     <CheckinVerifyForm
       propertyId={property.id}
       propertyName={property.name}
       propertyNameEn={property.nameEn}
-      bookingId={access.via === "link" ? access.bookingId : undefined}
+      bookingId={access?.via === "link" ? access.bookingId : undefined}
+      geoRequired={!access}
     />
   );
 }

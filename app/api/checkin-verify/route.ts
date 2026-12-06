@@ -1,5 +1,5 @@
-// チェックイン時の本人確認の受付。室内 QR か予約ごとのリンクの鍵が合う物件だけ受け、写真を名簿フォルダへ置き「本人確認」タブに記録する。
-// 予約ごとのリンクから来た送信は、位置情報が物件の近く（GEO_NEAR_M 以内）のときだけ受ける。予約番号はリンクの予約 ID で上書きする。
+// チェックイン時の本人確認の受付。入口は 3 つ（室内 QR・予約ごとのリンク・位置情報のみ。判定は decideCheckinEntry）。写真を名簿フォルダへ置き「本人確認」タブに記録する。
+// 予約リンクと位置情報のみは、位置情報が物件の近く（GEO_NEAR_M 以内）のときだけ受ける。予約リンクの予約番号はリンクの予約 ID。
 // 写真本体はここに来ない（名簿フォームと同じく /api/guest-register/photo-session の URL へ直接 PUT 済みの Drive ID を受ける）。
 // QR の鍵は /c/<物件ID> が置いた httpOnly Cookie から読む（本文には入れない）。
 import { NextRequest, NextResponse } from "next/server";
@@ -7,7 +7,7 @@ import {
   appendSheetRows, claimStagedPhoto, ensurePassportFolder, fetchProperties, nowJstString, sanitizeFilePart, StagedPhotoError,
 } from "@/lib/guest-register";
 import {
-  CHECKIN_COOKIE, CHECKIN_SHEET_RANGE, buildCheckinRows, checkGeoNear, checkinPhotoBaseName, checkinSecretsFromEnv, geoDistance, listCheckinPhotos,
+  CHECKIN_COOKIE, CHECKIN_SHEET_RANGE, buildCheckinRows, checkinPhotoBaseName, decideCheckinEntry, checkinSecretsFromEnv, geoDistance, listCheckinPhotos,
   makeCheckinReceiptId, parseCheckinInput, readCheckinAccess,
 } from "@/lib/checkin-verify";
 import { allowedOrigin, getClientIp, makeRateLimiter } from "@/lib/guest-register-request";
@@ -23,6 +23,7 @@ const ERR = {
   format: "リクエストの形式が不正です / Invalid request",
   qr: "このQRコード・リンクは無効です。お部屋に掲示のQRコードを読み取ってください / This QR code or link is not valid. Please scan the code posted in your room.",
   geoMissing: "位置情報の利用を許可してから、もう一度送信してください（お宿にいることの確認に使います）。許可できない場合は、お部屋に掲示のQRコードからお送りください / Please allow location access and send again (we use it to confirm you are at the property). If you cannot, use the QR code posted in your room.",
+  geoEntryMissing: "位置情報の利用を許可して、もう一度送信してください（お宿にいることの確認に使います）。許可できない場合は運営までご連絡ください / Please allow location access and send again (we use it to confirm you are at the property). If you cannot, please contact us.",
   geoCoarse: "現在地を正確に取得できませんでした。窓際や屋外で、もう一度送信してください / We could not get an accurate location. Please move near a window or outside and send again.",
   stale: "別の予約のリンクが開かれたため、この画面からは送信できません。ご案内したリンクを開き直してください / Another booking's link was opened in this browser. Please open the link we sent you again.",
   geoFar: "現在地がお宿から離れています。お部屋、またはお宿のすぐ近くで送信してください / You appear to be away from the property. Please send from your room or right outside the property.",
@@ -73,18 +74,8 @@ export async function POST(req: NextRequest) {
     console.error("[checkin-verify] CHECKIN_QR_SECRET / CHECKIN_LINK_SECRET not configured");
     return NextResponse.json({ error: ERR.closed }, { status: 503 });
   }
-  const access = readCheckinAccess(req.cookies.get(CHECKIN_COOKIE)?.value, input.propertyId, secrets);
-  if (!access) return NextResponse.json({ error: ERR.qr }, { status: 403 });
-  // Cookie はブラウザで 1 つ。画面を開いた後に別の予約のリンク（や QR）を開くと入れ替わるので、
-  // 画面の入口と予約が今の Cookie と同じときだけ受ける（違う予約に写真を付けない・Codex P2）
-  const claimedVia = (body.payload as { via?: unknown } | undefined)?.via === "link" ? "link" : "qr";
-  if (claimedVia !== access.via || (access.via === "link" && input.bookingRef !== access.bookingId)) {
-    return NextResponse.json({ error: ERR.stale }, { status: 409 });
-  }
-  if (access.via === "link") {
-    input.lastName = "";
-    input.arrivalDate = "";
-  }
+  const cookieAccess = readCheckinAccess(req.cookies.get(CHECKIN_COOKIE)?.value, input.propertyId, secrets);
+  const claimedVia = (body.payload as { via?: unknown } | undefined)?.via;
 
   let property;
   try {
@@ -93,18 +84,21 @@ export async function POST(req: NextRequest) {
     console.error("[checkin-verify] properties fetch failed:", e);
     return NextResponse.json({ error: ERR.server }, { status: 500 });
   }
-  if (!property) return NextResponse.json({ error: ERR.qr }, { status: 403 });
 
-  if (access.via === "link") {
-    // 物件の位置が物件マスタに無いと距離を判定できない（撮影ページも出していない）
-    if (property.lat === undefined || property.lng === undefined) return NextResponse.json({ error: ERR.qr }, { status: 403 });
-    const near = checkGeoNear(input.geo, property);
-    if (near !== "near") {
+  const decision = decideCheckinEntry({ access: cookieAccess, claimedVia, bookingRef: input.bookingRef, property, geo: input.geo });
+  if (!decision.ok) {
+    if (decision.status === 422 && property) {
       // 物件の位置がずれている（郊外）・ゲストが本当に離れている、の切り分け用に距離と誤差を残す
-      console.warn(`[checkin-verify] link geo rejected property=${property.id} booking=${access.bookingId} result=${near} distance=${geoDistance(input.geo, property) ?? "-"} accuracy=${input.geo.accuracy ?? "-"}`);
-      const message = near === "missing" ? ERR.geoMissing : near === "coarse" ? ERR.geoCoarse : ERR.geoFar;
-      return NextResponse.json({ error: message, geo: near }, { status: 422 });
+      const tag = cookieAccess?.via === "link" ? `link geo rejected property=${property.id} booking=${cookieAccess.bookingId}` : `geo-entry rejected property=${property.id}`;
+      console.warn(`[checkin-verify] ${tag} result=${decision.geo} distance=${geoDistance(input.geo, property) ?? "-"} accuracy=${input.geo.accuracy ?? "-"}`);
     }
+    return NextResponse.json(decision.status === 422 ? { error: ERR[decision.reason], geo: decision.geo } : { error: ERR[decision.reason] }, { status: decision.status });
+  }
+  const access = decision.access;
+  if (!property) return NextResponse.json({ error: ERR.qr }, { status: 403 });
+  if (access.via === "link") {
+    input.lastName = "";
+    input.arrivalDate = "";
   }
 
   const receiptId = makeCheckinReceiptId();

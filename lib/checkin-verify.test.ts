@@ -5,7 +5,7 @@ const {
   roomKey, verifyRoomKey, checkinUrl, parseCheckinInput, parseCheckinGuest, parseGeo, buildCheckinRows, bookingCell,
   listCheckinPhotos, photoNote, makeCheckinReceiptId, checkinPhotoBaseName, checkinCookieValue, bookingCookieValue, readCheckinAccess,
   bookingKey, verifyBookingKey, bookingCheckinUrl, distanceM, geoDistance, checkGeoNear, GEO_NEAR_M,
-  CHECKIN_SHEET_HEADER, MAX_CHECKIN_GUESTS, checkinCookieMaxAge,
+  CHECKIN_SHEET_HEADER, MAX_CHECKIN_GUESTS, checkinCookieMaxAge, entryLabel, decideCheckinEntry, GEO_ENTRY_NOTE,
 } = await import("./checkin-verify.ts");
 
 const SECRET = "test-secret";
@@ -212,4 +212,83 @@ test("makeCheckinReceiptId: 形式", () => {
 test("checkinCookieMaxAge: 室内の入口は 400 日（開いたままのタブレットで切れない）・予約ごとのリンクは 24 時間", () => {
   assert.equal(checkinCookieMaxAge("qr"), 400 * 24 * 60 * 60);
   assert.equal(checkinCookieMaxAge("link"), 24 * 60 * 60);
+});
+
+test("entryLabel: P 列の入口は 室内QR / 予約リンク / 位置情報", () => {
+  assert.equal(entryLabel("qr"), "室内QR");
+  assert.equal(entryLabel("link"), "予約リンク");
+  assert.equal(entryLabel("geo"), "位置情報");
+  const { input } = parseCheckinInput(payload({ geo: { status: "ok", lat: PLACE.lat, lng: PLACE.lng, accuracy: 20 } }));
+  const [row] = buildCheckinRows(input!, { id: "351180", name: "x", ...PLACE }, "C1", ["l"], "t", "geo");
+  assert.equal(row[15], "位置情報");
+  assert.equal(row[16], "0");
+  assert.equal(row[11], ""); // 判定は人が入れる
+  assert.ok(row[13].endsWith(`・${GEO_ENTRY_NOTE}`), row[13]);
+  assert.equal(GEO_ENTRY_NOTE, "入口の印なし（位置情報のみ）・要確認");
+  const [qrRow] = buildCheckinRows(input!, { id: "351180", name: "x", ...PLACE }, "C1", ["l"], "t", "qr");
+  assert.ok(!qrRow[13].includes(GEO_ENTRY_NOTE));
+});
+
+test("decideCheckinEntry: Cookie 無しは位置が取れない・粗い・遠い・物件の位置が無いとき必ず拒否（QR の「位置は任意」が漏れない）", () => {
+  const ok = (accuracy: number | undefined, dLat = 0) => ({ status: "ok" as const, lat: PLACE.lat + dLat, lng: PLACE.lng, accuracy });
+  const geos = [
+    { status: "denied" as const }, { status: "unavailable" as const }, { status: "skipped" as const },
+    ok(undefined), ok(501), ok(10, 0.0046), ok(10, 1),
+  ];
+  for (const claimedVia of ["qr", "geo", "link", undefined, "x"]) {
+    for (const geo of geos) {
+      for (const property of [PLACE, {}, { lat: PLACE.lat }, undefined]) {
+        const d = decideCheckinEntry({ access: null, claimedVia, bookingRef: "1", property, geo });
+        assert.equal(d.ok, false, JSON.stringify({ claimedVia, geo, property }));
+      }
+    }
+    // 位置が取れて近くても、物件の位置が無ければ受けない
+    for (const property of [{}, { lat: PLACE.lat }, { lng: PLACE.lng }, undefined]) {
+      assert.equal(decideCheckinEntry({ access: null, claimedVia, bookingRef: "1", property, geo: ok(10) }).ok, false);
+    }
+  }
+  // Cookie 無しで受かるのは「近い・誤差 500m 以内・物件の位置あり」の位置情報入口だけ
+  const d = decideCheckinEntry({ access: null, claimedVia: "qr", bookingRef: "1", property: PLACE, geo: ok(500, 0.004) });
+  assert.deepEqual(d, { ok: true, access: { via: "geo" } });
+});
+
+test("readCheckinAccess: Cookie から位置情報の入口は作られない", () => {
+  assert.equal(readCheckinAccess("351180:geo", "351180", SECRETS), null);
+  assert.equal(readCheckinAccess("geo", "351180", SECRETS), null);
+});
+
+test("decideCheckinEntry: Cookie 無し＋近い→位置情報で受ける／遠い・誤差大・位置なし→422／物件に位置なし・無効物件→403", () => {
+  const near = { status: "ok" as const, lat: PLACE.lat + 0.001, lng: PLACE.lng, accuracy: 30 };
+  const far = { status: "ok" as const, lat: PLACE.lat + 0.01, lng: PLACE.lng, accuracy: 30 };
+  const base = { access: null, bookingRef: "94204472", property: PLACE };
+  // 室内 QR の画面を開いたまま Cookie が切れた端末（via=qr）も、位置情報のみの画面（via=geo）も同じ判定
+  for (const claimedVia of ["qr", "geo", undefined]) {
+    assert.deepEqual(decideCheckinEntry({ ...base, claimedVia, geo: near }), { ok: true, access: { via: "geo" } });
+    assert.deepEqual(decideCheckinEntry({ ...base, claimedVia, geo: far }), { ok: false, status: 422, reason: "geoFar", geo: "far" });
+  }
+  assert.deepEqual(decideCheckinEntry({ ...base, claimedVia: "geo", geo: { status: "denied" } }), { ok: false, status: 422, reason: "geoEntryMissing", geo: "missing" });
+  assert.deepEqual(decideCheckinEntry({ ...base, claimedVia: "geo", geo: { ...near, accuracy: 900 } }), { ok: false, status: 422, reason: "geoCoarse", geo: "coarse" });
+  assert.deepEqual(decideCheckinEntry({ ...base, claimedVia: "geo", property: {}, geo: near }), { ok: false, status: 403, reason: "qr" });
+  assert.deepEqual(decideCheckinEntry({ ...base, claimedVia: "geo", property: undefined, geo: near }), { ok: false, status: 403, reason: "qr" });
+});
+
+test("decideCheckinEntry: 予約リンクの画面で Cookie 無しは近くても拒否（別の予約に写真を付けない）", () => {
+  const near = { status: "ok" as const, lat: PLACE.lat, lng: PLACE.lng, accuracy: 10 };
+  assert.deepEqual(decideCheckinEntry({ access: null, claimedVia: "link", bookingRef: "94204472", property: PLACE, geo: near }), { ok: false, status: 403, reason: "qr" });
+});
+
+test("decideCheckinEntry: Cookie ありは従来どおり（QR は位置任意・リンクは位置必須・入口や予約が違えば 409）", () => {
+  const near = { status: "ok" as const, lat: PLACE.lat, lng: PLACE.lng, accuracy: 10 };
+  const qr = { via: "qr" as const };
+  const link = { via: "link" as const, bookingId: "94204472" };
+  assert.deepEqual(decideCheckinEntry({ access: qr, claimedVia: "qr", bookingRef: "1", property: {}, geo: { status: "denied" } }), { ok: true, access: qr });
+  assert.deepEqual(decideCheckinEntry({ access: qr, claimedVia: "geo", bookingRef: "1", property: {}, geo: { status: "denied" } }), { ok: true, access: qr });
+  assert.deepEqual(decideCheckinEntry({ access: qr, claimedVia: "link", bookingRef: "1", property: PLACE, geo: near }), { ok: false, status: 409, reason: "stale" });
+  assert.deepEqual(decideCheckinEntry({ access: qr, claimedVia: "qr", bookingRef: "1", property: undefined, geo: near }), { ok: false, status: 403, reason: "qr" });
+  assert.deepEqual(decideCheckinEntry({ access: link, claimedVia: "link", bookingRef: "94204472", property: PLACE, geo: near }), { ok: true, access: link });
+  assert.deepEqual(decideCheckinEntry({ access: link, claimedVia: "link", bookingRef: "94204473", property: PLACE, geo: near }), { ok: false, status: 409, reason: "stale" });
+  assert.deepEqual(decideCheckinEntry({ access: link, claimedVia: "qr", bookingRef: "94204472", property: PLACE, geo: near }), { ok: false, status: 409, reason: "stale" });
+  assert.deepEqual(decideCheckinEntry({ access: link, claimedVia: "geo", bookingRef: "94204472", property: PLACE, geo: near }), { ok: false, status: 409, reason: "stale" });
+  assert.deepEqual(decideCheckinEntry({ access: link, claimedVia: "link", bookingRef: "94204472", property: PLACE, geo: { status: "denied" } }), { ok: false, status: 422, reason: "geoMissing", geo: "missing" });
+  assert.deepEqual(decideCheckinEntry({ access: link, claimedVia: "link", bookingRef: "94204472", property: {}, geo: near }), { ok: false, status: 403, reason: "qr" });
 });

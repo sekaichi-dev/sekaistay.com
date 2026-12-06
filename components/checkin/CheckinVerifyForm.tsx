@@ -1,21 +1,22 @@
 "use client";
 
 /* チェックイン時の本人確認（/checkin/<物件ID>・鍵は /c/<物件ID> が置いた httpOnly Cookie）
- * 入口は 2 つ: 室内 QR と、予約ごとのリンク（bookingId あり・2026-10-19）。リンクは予約が決まっているので予約の入力を省き、
- * 位置情報を必須にする（拒否・取得不可なら送らない。物件からの距離はサーバーが判定する）
+ * 入口は 3 つ: 室内 QR、予約ごとのリンク（bookingId あり・2026-10-19）、位置情報のみ（geoRequired・Cookie が無い端末・2026-12-06）。
+ * リンクは予約が決まっているので予約の入力を省く。リンクと位置情報のみは位置情報を必須にする（拒否・取得不可なら送らない。距離はサーバーが判定する）
  * 保健所要件（Yugo 2026-10-12）に合わせた 1 画面:
  *  - 到着後なるべく早く（遅くともチェックアウトまでに）送ってもらう（チェックイン前には強制しない・テンイチ 2026-10-13 / 10-20）
  *  - 予約の特定（予約番号 or 姓＋到着日）
  *  - 宿泊者全員分: 1 人ずつ氏名・居住地（国内/国外）・顔の横に身分証を持った自撮り。国外居住は旅券の顔写真ページも別に撮る
  *  - 撮影は画面内カメラ（getUserMedia）でその場撮影のみ。カメラロールからの選択はできない。
  *    カメラ API が無い端末だけ「カメラ直接起動」のファイル選択に落とし、その事実（method=file）を送る
- *  - 位置情報は送信時に 1 回だけ求める。QR は拒否・取得不可でも送信は止めない（結果だけ記録する）。リンクは必須
+ *  - 位置情報は送信時に 1 回だけ求める。QR は拒否・取得不可でも送信は止めない（結果だけ記録する）。リンクと位置情報のみは必須
  * 写真は名簿フォームと同じく撮った時点で Drive の受付中フォルダへ直接置き、送信にはファイル ID だけを送る。
  * 言語は日・英・韓・中（端末の言語で初期選択）。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compressImage, readIntoMemory, reportFailure, uploadPhoto } from "@/components/guest-register/photo-upload";
+import { CHECKIN_INVALID_RETRY_MS, CHECKIN_KIOSK_BACK_SEC, kioskBackTick, shouldAutoBack, shouldRetryInvalid, shouldRetryWithGeo } from "@/lib/checkin-kiosk";
 
 type Lang = "ja" | "en" | "ko" | "zh";
 type Kind = "selfie" | "passport";
@@ -23,7 +24,7 @@ const MAX_GUESTS = 8;
 
 const T: Record<Lang, {
   label: string; title: string; property: string; lead: string;
-  leadLink: string; geoNote: string; errGeo: string;
+  leadLink: string; geoNote: string; errGeo: string; errGeoEntry: string;
   step1: string; bookingRef: string; bookingRefHint: string; noBooking: string; lastName: string; arrivalDate: string;
   step2: string; allGuests: string; guestN: (n: number) => string; name: string; nameHint: string;
   residence: string; resJa: string; resAbroad: string;
@@ -32,7 +33,8 @@ const T: Record<Lang, {
   camTitle: (k: Kind) => string; camShutter: string; camClose: string; camDenied: string; camUnavailable: string; camFallback: string;
   step3: string; consent: string; submit: string; submitting: string;
   doneTitle: string; doneBody: string; receipt: string;
-  invalidTitle: string; invalidBody: string;
+  invalidTitle: string; invalidBody: string; reload: string;
+  home: string; confirmHome: string; kioskNext: string; kioskAutoBack: (s: number) => string;
   errBooking: string; errName: (n: number) => string; errResidence: (n: number) => string; errSelfie: (n: number) => string; errPassport: (n: number) => string;
   errConsent: string; errUnreadable: string; errTooLarge: string; errUpload: string; errSubmit: string;
   legal: string;
@@ -43,6 +45,7 @@ const T: Record<Lang, {
     leadLink: "法令に基づき、ご宿泊の方全員の本人確認をお願いしています。ご到着後なるべくお早めに（遅くともチェックアウトまでに）、お部屋（またはお宿のすぐ近く）でお一人ずつ「顔の横に身分証を持った写真」をその場で撮影してください。",
     geoNote: "送信時に、お宿にいることの確認のため位置情報の利用を許可してください。",
     errGeo: "位置情報を取得できませんでした。ブラウザの設定で位置情報を許可して、お部屋またはお宿のすぐ近くでもう一度送信してください。許可できない場合は、お部屋に掲示のQRコードからお送りください。",
+    errGeoEntry: "位置情報を取得できませんでした。ブラウザの設定で位置情報を許可して、お部屋またはお宿のすぐ近くでもう一度送信してください。許可できない場合は運営までご連絡ください。",
     step1: "ご予約の確認", bookingRef: "予約番号", bookingRefHint: "予約確認メールやアプリに記載の番号です（Airbnb は HM で始まる確認コード）", noBooking: "予約番号がわからない場合は、姓と到着日を入力してください",
     lastName: "姓", arrivalDate: "到着日",
     step2: "宿泊者全員の写真", allGuests: "宿泊される方全員分が必要です。お一人ずつ追加してください。", guestN: (n) => `宿泊者 ${n}`,
@@ -60,7 +63,7 @@ const T: Record<Lang, {
     step3: "送信", consent: "写真は宿泊者名簿とともに3年間保管され、行政機関の求めに応じて提示されることに同意します。",
     submit: "送信する", submitting: "送信中…",
     doneTitle: "本人確認を受け付けました", doneBody: "ご協力ありがとうございます。どうぞごゆっくりお過ごしください。", receipt: "受付番号",
-    invalidTitle: "このQRコード・リンクは無効です", invalidBody: "お部屋に掲示されているQRコードを読み取るか、ご案内したリンクをもう一度開いてください。解決しない場合は運営までご連絡ください。",
+    invalidTitle: "このQRコード・リンクは無効です", invalidBody: "お部屋のタブレットの場合は、下のボタンで再読み込みしてください。ご案内したリンクの場合は、もう一度開いてください。解決しない場合は運営までご連絡ください。", reload: "もう一度試す", home: "最初の画面に戻る", confirmHome: "入力中の内容と写真が消えます。最初の画面に戻りますか？", kioskNext: "次の方へ", kioskAutoBack: (s: number) => `${s}秒後に最初の画面に戻ります。`,
     errBooking: "予約番号、または姓と到着日を入力してください",
     errName: (n) => `宿泊者 ${n}: 氏名を入力してください`, errResidence: (n) => `宿泊者 ${n}: お住まいを選択してください`,
     errSelfie: (n) => `宿泊者 ${n}: 顔＋身分証の写真を撮影してください`, errPassport: (n) => `宿泊者 ${n}: パスポートの顔写真ページを撮影してください`,
@@ -75,6 +78,7 @@ const T: Record<Lang, {
     leadLink: "Japanese law requires us to verify every guest. As soon as possible after you arrive (at the latest before check-out), each guest takes one photo on the spot, in the room or right outside the property, holding their ID next to their face.",
     geoNote: "When you send, please allow location access so we can confirm you are at the property.",
     errGeo: "We could not get your location. Please allow location access in your browser settings and send again from your room or right outside the property. If you cannot, use the QR code posted in your room.",
+    errGeoEntry: "We could not get your location. Please allow location access in your browser settings and send again from your room or right outside the property. If you cannot, please contact us.",
     step1: "Your booking", bookingRef: "Booking number", bookingRefHint: "The number in your confirmation email or app (Airbnb: the code starting with HM)", noBooking: "If you don't know it, enter your last name and arrival date instead",
     lastName: "Last name", arrivalDate: "Arrival date",
     step2: "Photos of every guest", allGuests: "Required for every guest staying. Add each person below.", guestN: (n) => `Guest ${n}`,
@@ -92,7 +96,7 @@ const T: Record<Lang, {
     step3: "Send", consent: "I agree that these photos are kept with the guest register for 3 years and shown to authorities on request.",
     submit: "Send", submitting: "Sending…",
     doneTitle: "ID check received", doneBody: "Thank you. Enjoy your stay.", receipt: "Receipt number",
-    invalidTitle: "This QR code or link is not valid", invalidBody: "Please scan the QR code posted in your room, or open the link we sent you again. If it still fails, contact us.",
+    invalidTitle: "This QR code or link is not valid", invalidBody: "If you are using the tablet in your room, please tap the button below to reload. If you opened a link we sent you, please open it again. If it still fails, please contact us.", reload: "Try again", home: "Back to start", confirmHome: "Your entries and photos will be cleared. Go back to the start screen?", kioskNext: "Next guest", kioskAutoBack: (s: number) => `Returning to the start screen in ${s} seconds.`,
     errBooking: "Enter your booking number, or your last name and arrival date",
     errName: (n) => `Guest ${n}: please enter the full name`, errResidence: (n) => `Guest ${n}: please select where you live`,
     errSelfie: (n) => `Guest ${n}: please take the face + ID photo`, errPassport: (n) => `Guest ${n}: please photograph the passport photo page`,
@@ -107,6 +111,7 @@ const T: Record<Lang, {
     leadLink: "일본 법령에 따라 투숙객 전원의 본인 확인을 부탁드립니다. 도착 후 가능한 한 빨리(늦어도 체크아웃 전까지) 객실(또는 숙소 바로 앞)에서 한 분씩 얼굴 옆에 신분증을 들고 그 자리에서 사진을 찍어 주세요.",
     geoNote: "전송할 때 숙소에 계신지 확인하기 위해 위치 정보 사용을 허용해 주세요.",
     errGeo: "위치 정보를 가져올 수 없습니다. 브라우저 설정에서 위치 정보를 허용한 후 객실 또는 숙소 바로 앞에서 다시 전송해 주세요. 허용할 수 없는 경우 객실에 게시된 QR 코드로 보내 주세요.",
+    errGeoEntry: "위치 정보를 가져올 수 없습니다. 브라우저 설정에서 위치 정보를 허용한 후 객실 또는 숙소 바로 앞에서 다시 전송해 주세요. 허용할 수 없는 경우 운영팀에 연락해 주세요.",
     step1: "예약 확인", bookingRef: "예약번호", bookingRefHint: "예약 확인 메일이나 앱에 적힌 번호입니다(Airbnb는 HM으로 시작하는 확인 코드)", noBooking: "예약번호를 모르면 성과 도착일을 입력하세요",
     lastName: "성", arrivalDate: "도착일",
     step2: "투숙객 전원의 사진", allGuests: "투숙하는 모든 분이 필요합니다. 한 분씩 추가하세요.", guestN: (n) => `투숙객 ${n}`,
@@ -124,7 +129,7 @@ const T: Record<Lang, {
     step3: "전송", consent: "사진이 숙박자 명부와 함께 3년간 보관되며 행정기관의 요청 시 제시되는 것에 동의합니다.",
     submit: "전송", submitting: "전송 중…",
     doneTitle: "본인 확인을 접수했습니다", doneBody: "협조해 주셔서 감사합니다. 편안한 시간 보내세요.", receipt: "접수번호",
-    invalidTitle: "이 QR 코드 또는 링크는 유효하지 않습니다", invalidBody: "객실에 게시된 QR 코드를 스캔하거나 안내해 드린 링크를 다시 열어 주세요. 해결되지 않으면 운영팀에 연락해 주세요.",
+    invalidTitle: "이 QR 코드 또는 링크는 유효하지 않습니다", invalidBody: "객실의 태블릿을 이용 중이시면 아래 버튼으로 새로고침해 주세요. 안내해 드린 링크라면 다시 열어 주세요. 해결되지 않으면 운영팀에 연락해 주세요.", reload: "다시 시도", home: "처음 화면으로", confirmHome: "입력한 내용과 사진이 지워집니다. 처음 화면으로 돌아갈까요?", kioskNext: "다음 분", kioskAutoBack: (s: number) => `${s}초 후 처음 화면으로 돌아갑니다.`,
     errBooking: "예약번호 또는 성과 도착일을 입력하세요",
     errName: (n) => `투숙객 ${n}: 이름을 입력하세요`, errResidence: (n) => `투숙객 ${n}: 거주지를 선택하세요`,
     errSelfie: (n) => `투숙객 ${n}: 얼굴＋신분증 사진을 촬영하세요`, errPassport: (n) => `투숙객 ${n}: 여권 사진면을 촬영하세요`,
@@ -139,6 +144,7 @@ const T: Record<Lang, {
     leadLink: "根据日本法律，需对全部住客进行身份核验。请在抵达后尽早（最迟于退房前），于房间内（或住宿设施门口）由每位住客将证件举在脸旁当场拍一张照片。",
     geoNote: "发送时，请允许使用位置信息，以确认您在住宿设施。",
     errGeo: "无法获取位置信息。请在浏览器设置中允许位置信息，并在房间内或住宿设施门口重新发送。如无法允许，请通过房间内张贴的二维码发送。",
+    errGeoEntry: "无法获取位置信息。请在浏览器设置中允许位置信息，并在房间内或住宿设施门口重新发送。如无法允许，请联系我们。",
     step1: "确认预订", bookingRef: "预订号", bookingRefHint: "预订确认邮件或App中的编号（Airbnb为以HM开头的确认码）", noBooking: "不知道预订号时，请输入姓氏和到达日期",
     lastName: "姓氏", arrivalDate: "到达日期",
     step2: "全部住客的照片", allGuests: "需要全部住客的照片。请逐一添加。", guestN: (n) => `住客 ${n}`,
@@ -156,7 +162,7 @@ const T: Record<Lang, {
     step3: "发送", consent: "我同意照片与住宿者名簿一同保存3年，并应行政机关要求出示。",
     submit: "发送", submitting: "发送中…",
     doneTitle: "已受理身份核验", doneBody: "感谢配合，祝您入住愉快。", receipt: "受理编号",
-    invalidTitle: "此二维码或链接无效", invalidBody: "请扫描房间内张贴的二维码，或重新打开我们发送的链接。若仍无法使用，请联系我们。",
+    invalidTitle: "此二维码或链接无效", invalidBody: "如使用房间内的平板电脑，请点击下方按钮重新加载。如是我们发送的链接，请重新打开。若仍无法使用，请联系我们。", reload: "重试", home: "返回初始画面", confirmHome: "已输入的内容和照片将被清除。要返回初始画面吗？", kioskNext: "下一位", kioskAutoBack: (s: number) => `${s}秒后返回初始画面。`,
     errBooking: "请输入预订号，或姓氏和到达日期",
     errName: (n) => `住客 ${n}: 请输入姓名`, errResidence: (n) => `住客 ${n}: 请选择居住地`,
     errSelfie: (n) => `住客 ${n}: 请拍摄脸部＋证件照片`, errPassport: (n) => `住客 ${n}: 请拍摄护照照片页`,
@@ -309,10 +315,14 @@ function CameraCapture({ kind, t, onCapture, onClose }: { kind: Kind; t: (typeof
 const inputCls = "w-full rounded-switch-md border border-switch-stone-border bg-white px-3.5 py-3 text-[16px] text-switch-charcoal placeholder:text-switch-stone-text-disabled focus:outline-none focus:border-switch-teal focus:ring-2 focus:ring-switch-teal/20 transition-colors";
 const labelCls = "block text-[13px] font-semibold text-switch-charcoal mb-1.5";
 
-export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId?: string; propertyName?: string; propertyNameEn?: string; bookingId?: string }) {
+export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId?: string; propertyName?: string; propertyNameEn?: string; bookingId?: string; geoRequired?: boolean }) {
   const [lang, setLang] = useState<Lang>("ja");
   // 予約ごとのリンクから来た（予約は決まっている・位置情報が必須）
   const viaLink = !!props.bookingId;
+  // Cookie が無い「位置情報のみ」の入口（予約の入力は QR と同じ・位置情報は必須）
+  const viaGeo = !viaLink && !!props.geoRequired;
+  const geoRequired = viaLink || viaGeo;
+  const via = viaLink ? "link" : viaGeo ? "geo" : "qr";
   useEffect(() => { setLang(detectLang()); }, []);
   const t = T[lang];
 
@@ -329,6 +339,46 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
   const [receiptId, setReceiptId] = useState("");
   const [cameraApi, setCameraApi] = useState(true);
   useEffect(() => { setCameraApi(hasCameraApi()); }, []);
+  const [backIn, setBackIn] = useState(0);
+
+  // 最初の画面を取り直す（Cookie の有無で入口を決め直す）。物件 ID が無い無効画面はその場で読み直す
+  const goStart = useCallback(() => {
+    if (props.propertyId) window.location.assign(`/checkin/${encodeURIComponent(props.propertyId)}`);
+    else window.location.reload();
+  }, [props.propertyId]);
+
+  // 無効画面: 開いたままのタブレットが自分で戻れるよう、再表示（画面復帰・戻る）と表示中 60 秒おきに取り直す
+  useEffect(() => {
+    if (!props.invalid) return;
+    const loadedAt = Date.now();
+    const retry = () => { if (document.visibilityState === "visible" && shouldRetryInvalid(Date.now(), loadedAt)) window.location.reload(); };
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted) window.location.reload(); };
+    const timer = window.setInterval(retry, CHECKIN_INVALID_RETRY_MS);
+    document.addEventListener("visibilitychange", retry);
+    window.addEventListener("pageshow", onShow);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", retry);
+      window.removeEventListener("pageshow", onShow);
+    };
+  }, [props.invalid]);
+
+  // 室内の端末では完了画面を一定時間で閉じて空のフォームへ戻す（次の人に前の人の完了画面を見せない。名簿の共有端末と同じ考え方）
+  useEffect(() => {
+    if (!receiptId || !shouldAutoBack(via)) return;
+    const id = window.setTimeout(() => {
+      const { remaining, reset } = kioskBackTick(backIn);
+      if (reset) goStart(); else setBackIn(remaining);
+    }, 1000);
+    return () => window.clearTimeout(id);
+  }, [receiptId, via, backIn, goStart]);
+
+  const dirty = !!(bookingRef || lastName || arrivalDate || consent || guests.length > 1
+    || guests.some((g) => g.name || g.jaResident !== null || g.selfie || g.passport));
+  function onLogo() {
+    if (!receiptId && !props.invalid && dirty && !window.confirm(t.confirmHome)) return;
+    goStart();
+  }
 
   const propertyLabel = useMemo(() => {
     if (!props.propertyName) return "";
@@ -353,7 +403,9 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
   const header = (
     <header className="bg-switch-charcoal">
       <div className="max-w-xl mx-auto px-5 py-4 flex items-center justify-between gap-4">
-        <img src="/images/switch/logo-lockup.png" alt="SEKAI STAY" className="h-[22px] w-auto invert shrink-0" />
+        <button type="button" onClick={onLogo} aria-label={t.home} className="shrink-0 p-1 -m-1">
+          <img src="/images/switch/logo-lockup.png" alt="SEKAI STAY" className="h-[22px] w-auto invert" />
+        </button>
         {langToggle}
       </div>
     </header>
@@ -366,6 +418,8 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
         <main className="max-w-xl mx-auto px-5 py-10">
           <h1 className="text-[22px] font-bold text-switch-charcoal mb-3">{t.invalidTitle}</h1>
           <p className="text-[15px] text-switch-gray-dark leading-relaxed">{t.invalidBody}</p>
+          <button type="button" onClick={() => window.location.reload()}
+            className="mt-8 w-full rounded-switch-md bg-switch-teal px-6 py-4 text-[17px] font-bold text-white hover:bg-switch-teal-deep transition-colors">↻ {t.reload}</button>
         </main>
       </div>
     );
@@ -448,20 +502,14 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
     if (v) { setError(v); return; }
     setSubmitting(true);
     try {
-      const geo = await getGeo(viaLink);
-      if (viaLink && geo.status !== "ok") {
-        setError(t.errGeo);
-        reportFailure("geo", geo.status.toUpperCase(), "checkin link", props.bookingId || "");
-        return;
-      }
-      const res = await fetch("/api/checkin-verify", {
+      const send = (sendVia: string, geo: Geo) => fetch("/api/checkin-verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           website: "",
           payload: {
             propertyId: props.propertyId,
-            via: viaLink ? "link" : "qr",
+            via: sendVia,
             bookingRef: viaLink ? props.bookingId : useName ? "" : bookingRef.trim(),
             lastName: !viaLink && useName ? lastName.trim() : "",
             arrivalDate: !viaLink && useName ? arrivalDate : "",
@@ -475,12 +523,36 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
             geo,
           },
         }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; receiptId?: string; error?: string };
+      }).then(async (res) => ({ res, data: (await res.json().catch(() => ({}))) as { ok?: boolean; receiptId?: string; error?: string; geo?: string } }));
+
+      const geo = await getGeo(geoRequired);
+      if (geoRequired && geo.status !== "ok") {
+        setError(viaLink ? t.errGeo : t.errGeoEntry);
+        reportFailure("geo", geo.status.toUpperCase(), viaLink ? "checkin link" : "checkin geo", viaLink ? props.bookingId || "" : props.propertyId || "");
+        return;
+      }
+      let { res, data } = await send(via, geo);
+      // 室内の印が切れていた・低精度の位置では足りなかった → 位置情報を高精度で取り直して 1 回だけ「位置情報のみ」で送り直す（入力と写真はそのまま）
+      if ((!res.ok || !data.ok) && shouldRetryWithGeo({ via, retried: false, status: res.status, geo: data.geo })) {
+        const precise = await getGeo(true);
+        if (precise.status !== "ok") {
+          setError(t.errGeoEntry);
+          reportFailure("geo", precise.status.toUpperCase(), "checkin geo retry", props.propertyId || "");
+          return;
+        }
+        ({ res, data } = await send("geo", precise));
+      }
       if (!res.ok || !data.ok) {
         setError(data.error || t.errSubmit);
-        reportFailure("submit", data.error || `HTTP ${res.status}`, viaLink ? "checkin link" : "checkin", viaLink ? props.bookingId || "" : bookingRef);
+        reportFailure("submit", data.error || `HTTP ${res.status}`, viaLink ? "checkin link" : viaGeo ? "checkin geo" : "checkin", viaLink ? props.bookingId || "" : bookingRef);
         return;
+      }
+      if (shouldAutoBack(via)) {
+        // 室内の端末: 送った写真のプレビューを画面の状態から消す（次の人に前の人の写真を残さない）
+        guests.forEach((g) => { if (g.selfie) URL.revokeObjectURL(g.selfie.previewUrl); if (g.passport) URL.revokeObjectURL(g.passport.previewUrl); });
+        setGuests([emptyGuest()]);
+        setBookingRef(""); setLastName(""); setArrivalDate(""); setConsent(false);
+        setBackIn(CHECKIN_KIOSK_BACK_SEC);
       }
       setReceiptId(data.receiptId || "");
     } catch (e) {
@@ -534,6 +606,13 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
             <p className="text-[15px] text-switch-charcoal leading-relaxed mb-4">{t.doneBody}</p>
             <p className="text-[13px] text-switch-gray-mid">{t.receipt}: <span className="font-mono-editorial text-switch-charcoal">{receiptId}</span></p>
           </div>
+          {shouldAutoBack(via) && (
+            <div className="mt-6">
+              <p className="text-[13px] text-switch-gray-mid leading-[1.8] mb-4">{t.kioskAutoBack(backIn)}</p>
+              <button type="button" onClick={goStart}
+                className="rounded-switch-md border border-switch-stone-border bg-white px-6 py-3 text-[14px] font-semibold text-switch-charcoal hover:bg-switch-stone-over transition-colors">{t.kioskNext}</button>
+            </div>
+          )}
         </main>
       </div>
     );
@@ -553,8 +632,8 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
       <main className="max-w-xl mx-auto px-5 py-8">
         <h1 className="text-[24px] font-bold text-switch-charcoal tracking-tight mb-1">{t.title}</h1>
         {propertyLabel && <p className="text-[13px] text-switch-gray-mid mb-3">{t.property}: <span className="text-switch-charcoal font-semibold">{propertyLabel}</span></p>}
-        <p className={`text-[15px] text-switch-gray-dark leading-relaxed ${viaLink ? "mb-2" : "mb-8"}`}>{viaLink ? t.leadLink : t.lead}</p>
-        {viaLink && <p className="text-[13px] text-switch-gray-mid leading-relaxed mb-8">📍 {t.geoNote}</p>}
+        <p className={`text-[15px] text-switch-gray-dark leading-relaxed ${geoRequired ? "mb-2" : "mb-8"}`}>{geoRequired ? t.leadLink : t.lead}</p>
+        {geoRequired && <p className="text-[13px] text-switch-gray-mid leading-relaxed mb-8">📍 {t.geoNote}</p>}
 
         <form onSubmit={onSubmit} noValidate>
           <input type="text" name="website" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" />
