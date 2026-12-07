@@ -761,7 +761,7 @@ export default function GuestRegisterForm() {
   );
   const checkoutTimeField = (
     <>
-      <label htmlFor="gr-checkout-time" className={labelCls}>{t.checkoutTime}{kiosk ? requiredMark : <span className="whitespace-nowrap font-normal text-switch-gray-mid">{t.timeOptional}</span>}</label>
+      <label htmlFor="gr-checkout-time" className={labelCls}><span className="whitespace-nowrap text-[12px] tracking-tight sm:text-[13px] sm:tracking-normal">{t.checkoutTime}</span>{kiosk ? requiredMark : <span className="whitespace-nowrap font-normal text-switch-gray-mid">{t.timeOptional}</span>}</label>
       <input id="gr-checkout-time" type="time" value={checkoutTime} onChange={(e) => setCheckoutTime(e.target.value)} className={dateTimeCls} />
     </>
   );
@@ -861,7 +861,7 @@ export default function GuestRegisterForm() {
                         <span className="ml-2 font-semibold text-switch-teal-deep">{t.nights(nights)}</span>
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-3 sm:gap-4 items-end [&>*]:min-w-0">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-4 items-end [&>*]:min-w-0">
                       <div>{checkinTimeField}</div>
                       <div>{checkoutTimeField}</div>
                     </div>
