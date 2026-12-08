@@ -10,16 +10,23 @@ export const PHOTO_REQUESTS_PER_HOUR = MAX_GUESTS * 2 * 2 + 20;
 /** 送信時に Drive の写真を名簿フォルダへ複製する同時実行数（人数が多いと一斉に Drive を叩いて制限に当たるため） */
 export const PHOTO_CLAIM_CONCURRENCY = 8;
 
-/** fn を同時に最大 limit 件ずつ実行し、入力と同じ順で結果を返す。1 件でも失敗したらその失敗で終わる */
+/** fn を同時に最大 limit 件ずつ実行し、入力と同じ順で結果を返す。1 件でも失敗したら残りは始めず、
+ *  始めた分が終わるのを待って最初の失敗で終わる（送信が失敗するのに名簿に紐付かない写真の複製を増やさない） */
 export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
+  let failure: { error: unknown } | null = null;
   const worker = async () => {
-    while (next < items.length) {
+    while (!failure && next < items.length) {
       const i = next++;
-      out[i] = await fn(items[i], i);
+      try {
+        out[i] = await fn(items[i], i);
+      } catch (error) {
+        failure ??= { error };
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (failure) throw (failure as { error: unknown }).error;
   return out;
 }

@@ -22,6 +22,16 @@ test("mapLimit: 同時実行数を守り、入力の順で返す", async () => {
   assert.deepEqual(await mapLimit([], 8, async () => 1), []);
 });
 
-test("mapLimit: 1 件失敗したら失敗で終わる", async () => {
-  await assert.rejects(mapLimit([1, 2, 3], 2, async (n) => { if (n === 2) throw new Error("x"); return n; }), /x/);
+test("mapLimit: 1 件失敗したら残りを始めず、始めた分を待って失敗で終わる", async () => {
+  const started: number[] = [];
+  let finished = 0;
+  await assert.rejects(mapLimit(Array.from({ length: 10 }, (_, i) => i), 2, async (n) => {
+    started.push(n);
+    if (n === 1) throw new Error("x");
+    await new Promise((r) => setTimeout(r, 5));
+    finished++;
+    return n;
+  }), /x/);
+  assert.deepEqual(started, [0, 1]);
+  assert.equal(finished, 1);
 });
