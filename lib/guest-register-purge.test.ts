@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 const { rowMatchesReceipt, matchReceiptRows, planProblem, receiptFolderPath, isReceiptFolderName, isReceiptPhotoName } =
   await import("./guest-register-purge.ts");
+const { MAX_GUESTS } = await import("./guest-register.ts");
 
 const ID = "G-261110-AB2C";
 
@@ -37,7 +38,9 @@ test("purge: シート上の行番号・宿泊日・物件名を取り出し、D
 test("purge: おかしな一致は消さない", () => {
   const r = (over = {}) => ({ tab: "民泊用" as const, sheetRow: 6, checkin: "2026-11-11", propertyName: "X", guestName: "a", ...over });
   assert.match(planProblem([])!, /該当する行/);
-  assert.match(planProblem(Array.from({ length: 9 }, (_, i) => r({ sheetRow: 6 + i })))!, /最大/);
+  assert.equal(planProblem(Array.from({ length: 16 }, (_, i) => r({ sheetRow: 6 + i }))), null);
+  assert.equal(planProblem(Array.from({ length: MAX_GUESTS }, (_, i) => r({ sheetRow: 6 + i }))), null);
+  assert.match(planProblem(Array.from({ length: MAX_GUESTS + 1 }, (_, i) => r({ sheetRow: 6 + i })))!, /最大/);
   assert.match(planProblem([r(), r({ tab: "旅館業用" })])!, /両方/);
   assert.match(planProblem([r(), r({ propertyName: "Y" })])!, /そろって/);
   assert.match(planProblem([r({ checkin: "" })])!, /読めません/);

@@ -10,6 +10,7 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { escapeCell } from "./guest-register.ts";
+import { MAX_GUESTS } from "./guest-register-limits.ts";
 
 export const CHECKIN_SHEET_TAB = "本人確認";
 export const CHECKIN_SHEET_RANGE = `${CHECKIN_SHEET_TAB}!A2:Q`;
@@ -19,7 +20,8 @@ export const CHECKIN_SHEET_HEADER = [
   "入口", "物件からの距離m",
 ] as const;
 
-export const MAX_CHECKIN_GUESTS = 8;
+// 宿泊者全員分を 1 回で送るので名簿フォームと同じ上限
+export const MAX_CHECKIN_GUESTS = MAX_GUESTS;
 const KEY_LEN = 16;
 const DRIVE_ID_RE = /^[A-Za-z0-9_-]{10,128}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;

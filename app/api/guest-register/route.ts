@@ -5,6 +5,7 @@ import {
   fetchProperties, sanitizeFilePart, StagedPhotoError,
 } from "@/lib/guest-register";
 import { allowedOrigin, getClientIp, makeRateLimiter } from "@/lib/guest-register-request";
+import { PHOTO_CLAIM_CONCURRENCY, mapLimit } from "@/lib/guest-register-limits";
 import { isExtraPrecheckinProperty, validatePrecheckin } from "@/lib/guest-register-precheckin";
 
 // 写真はここには来ない。ブラウザが /photo-session の URL へ直接置いた Drive ファイル ID だけを受け取り、
@@ -87,20 +88,21 @@ export async function POST(req: NextRequest) {
     } catch (e) {
       console.error("[guest-register] passport folder ensure failed (fallback to root):", e);
     }
-    [photoLinks, facePhotoLinks, idPhotoLinks] = await Promise.all([
-      Promise.all(input.guests.map((g, i) => {
-        if (!needsPassport(g) || !g.photoFileId) return Promise.resolve(null);
-        return claimStagedPhoto(g.photoFileId, `${property.id}_${datePart}_${sanitizeFilePart(g.name)}_${groupId}`, folderId);
-      })),
-      Promise.all(input.guests.map((g) =>
-        claimStagedPhoto(g.facePhotoFileId, `顔写真_${property.id}_${datePart}_${sanitizeFilePart(g.name)}_${groupId}`, folderId),
-      )),
-      // 身分証（共有端末モード×国内住所あり）。旅券の写しと同じフォルダに「身分証_」の名前で置く
-      Promise.all(input.guests.map((g) => {
-        if (!needsIdPhoto(g, property.id) || !g.idPhotoFileId) return Promise.resolve(null);
-        return claimStagedPhoto(g.idPhotoFileId, `身分証_${property.id}_${datePart}_${sanitizeFilePart(g.name)}_${groupId}`, folderId);
-      })),
-    ]);
+    // 身分証（共有端末モード×国内住所あり）は旅券の写しと同じフォルダに「身分証_」の名前で置く
+    const claims = input.guests.map((g) => {
+      const base = `${property.id}_${datePart}_${sanitizeFilePart(g.name)}_${groupId}`;
+      return [
+        needsPassport(g) && g.photoFileId ? [g.photoFileId, base] : null,
+        [g.facePhotoFileId, `顔写真_${base}`],
+        needsIdPhoto(g, property.id) && g.idPhotoFileId ? [g.idPhotoFileId, `身分証_${base}`] : null,
+      ] as const;
+    });
+    const links = await mapLimit(claims.flat(), PHOTO_CLAIM_CONCURRENCY, (c) =>
+      c ? claimStagedPhoto(c[0], c[1], folderId) : Promise.resolve(null),
+    );
+    photoLinks = input.guests.map((_, i) => links[i * 3]);
+    facePhotoLinks = input.guests.map((_, i) => links[i * 3 + 1]);
+    idPhotoLinks = input.guests.map((_, i) => links[i * 3 + 2]);
   } catch (e) {
     if (e instanceof StagedPhotoError) {
       console.error("[guest-register] staged photo rejected:", e.message);

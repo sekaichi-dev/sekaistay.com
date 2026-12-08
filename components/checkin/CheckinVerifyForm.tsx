@@ -15,12 +15,12 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MAX_GUESTS } from "@/lib/guest-register-limits";
 import { compressImage, readIntoMemory, reportFailure, uploadPhoto } from "@/components/guest-register/photo-upload";
 import { CHECKIN_INVALID_RETRY_MS, CHECKIN_KIOSK_BACK_SEC, kioskBackTick, shouldAutoBack, shouldRetryInvalid, shouldRetryWithGeo } from "@/lib/checkin-kiosk";
 
 type Lang = "ja" | "en" | "ko" | "zh";
 type Kind = "selfie" | "passport";
-const MAX_GUESTS = 8;
 
 const T: Record<Lang, {
   label: string; title: string; property: string; lead: string;

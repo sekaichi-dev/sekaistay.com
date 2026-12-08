@@ -16,6 +16,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MAX_GUESTS } from "@/lib/guest-register-limits";
 import { FREQUENT_NATIONALITIES, OTHER_NATIONALITIES, FALLBACK_NATIONALITIES } from "@/lib/nationalities";
 import { compressImage, readIntoMemory, reportFailure, uploadPhoto } from "./photo-upload";
 import StaffPreviewBanner from "@/components/StaffPreviewBanner";
@@ -26,7 +27,6 @@ import {
 } from "@/lib/guest-register-precheckin";
 import { blankRegisterFields, emptyGuest, hasEnteredData, kioskIdleTick, needsKioskIdPhoto, photoAgeSec, type GuestForm } from "@/lib/guest-register-form-state";
 
-const MAX_GUESTS = 8;
 
 type PhotoKind = "passport" | "face" | "id";
 

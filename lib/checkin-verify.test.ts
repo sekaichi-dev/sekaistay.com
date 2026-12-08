@@ -157,8 +157,10 @@ test("parseCheckinInput: 予約番号は英数字 20 文字まで（Airbnb 確�
   assert.equal(parseCheckinInput(null).error, "invalid payload");
 });
 
-test("parseCheckinInput: 宿泊者は 1〜8 名・全員分の自撮りが要る", () => {
+test("parseCheckinInput: 宿泊者は 1〜上限（名簿と同じ）・全員分の自撮りが要る", () => {
   assert.equal(parseCheckinInput(payload({ guests: [] })).error, "guests");
+  assert.equal(parseCheckinInput(payload({ guests: Array(16).fill(guest()) })).input!.guests.length, 16);
+  assert.equal(parseCheckinInput(payload({ guests: Array(MAX_CHECKIN_GUESTS).fill(guest()) })).input!.guests.length, MAX_CHECKIN_GUESTS);
   assert.equal(parseCheckinInput(payload({ guests: Array(MAX_CHECKIN_GUESTS + 1).fill(guest()) })).error, "guests");
   assert.equal(parseCheckinInput(payload({ guests: [guest(), guest({ selfieFileId: "" })] })).error, "selfie");
   assert.equal(parseCheckinInput(payload({ guests: [guest(), guest({ name: "" })] })).error, "name");
