@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 const {
   calcNights, needsPassport, parseRegisterInput, validateGuests,
   buildMinpakuRows, buildRyokanRows, makeGroupId, sanitizeFilePart, escapeCell,
-  reportPeriodLabel, sanitizeFolderName, NATIONALITIES,
+  reportPeriodLabel, sanitizeFolderName, NATIONALITIES, MAX_GUESTS,
 } = await import("./guest-register.ts");
 
 test("NATIONALITIES: 網羅リスト（190超・重複なし・最後はその他）", () => {
@@ -127,9 +127,13 @@ test("parseRegisterInput: 日付不正・checkout<=checkin を拒否", () => {
   assert.ok(parseRegisterInput(input({ checkout: "2026-07-14" })).error);
 });
 
-test("parseRegisterInput: ゲスト0名・9名超を拒否", () => {
+test("parseRegisterInput: ゲスト0名・上限超を拒否し、定員の大きい物件（16 名）まで 1 回で通す", () => {
+  assert.ok(MAX_GUESTS >= 16, `MAX_GUESTS=${MAX_GUESTS}`);
   assert.ok(parseRegisterInput(input({ guests: [] })).error);
-  assert.ok(parseRegisterInput(input({ guests: Array.from({ length: 9 }, () => guest()) })).error);
+  assert.equal(parseRegisterInput(input({ guests: Array.from({ length: 9 }, () => guest()) })).input!.guests.length, 9);
+  assert.equal(parseRegisterInput(input({ guests: Array.from({ length: 16 }, () => guest()) })).input!.guests.length, 16);
+  assert.equal(parseRegisterInput(input({ guests: Array.from({ length: MAX_GUESTS }, () => guest()) })).input!.guests.length, MAX_GUESTS);
+  assert.match(parseRegisterInput(input({ guests: Array.from({ length: MAX_GUESTS + 1 }, () => guest()) })).error!, new RegExp(`1〜${MAX_GUESTS}名`));
 });
 
 test("validateGuests: 民泊は職業必須・旅館業は不要", () => {

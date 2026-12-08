@@ -5,11 +5,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ALLOWED_PHOTO_MIME, MAX_PROXY_UPLOAD_BYTES, uploadStagedPhoto } from "@/lib/guest-register";
 import { allowedOrigin, getClientIp, makeRateLimiter } from "@/lib/guest-register-request";
+import { PHOTO_REQUESTS_PER_HOUR } from "@/lib/guest-register-limits";
 
 export const runtime = "nodejs";
 
-// 直接 PUT が通らない端末だけが来る。最大 8 名 × 2 枚 + 撮り直し分
-const checkRate = makeRateLimiter(60, 60 * 60 * 1000);
+const checkRate = makeRateLimiter(PHOTO_REQUESTS_PER_HOUR, 60 * 60 * 1000);
 
 export async function POST(req: NextRequest) {
   if (!allowedOrigin(req)) return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });

@@ -14,6 +14,7 @@ const API_TIMEOUT_MS = 15_000;
 
 import { ALL_NATIONALITY_JA } from "./nationalities.ts";
 import { isKioskProperty } from "./guest-register-kiosk.ts";
+import { MAX_GUESTS } from "./guest-register-limits.ts";
 import {
   isExtraPrecheckinProperty, parseBirthDate, parsePrecheckin, precheckinCells, type PrecheckinInput,
 } from "./guest-register-precheckin.ts";
@@ -81,7 +82,7 @@ export interface RegisterInput {
   precheckin?: PrecheckinInput;
 }
 
-export const MAX_GUESTS = 8;
+export { MAX_GUESTS };
 /** 写真1枚の上限。ブラウザで縮小できない原本（HEIC・巨大 JPEG）もそのまま置けるよう Vercel の 4.5MB とは無関係に取る */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 /** ブラウザから Google へ直接 PUT できなかったときの迂回路（/api/guest-register/photo）で受ける上限。

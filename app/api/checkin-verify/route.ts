@@ -13,6 +13,7 @@ import {
   makeCheckinReceiptId, parseCheckinInput, readCheckinAccess,
 } from "@/lib/checkin-verify";
 import { allowedOrigin, getClientIp, makeRateLimiter } from "@/lib/guest-register-request";
+import { PHOTO_CLAIM_CONCURRENCY, mapLimit } from "@/lib/guest-register-limits";
 import { resolveCurrentBooking, rosterLookupRanges, rosterStaysFromRanges } from "@/lib/checkin-booking-lookup";
 
 export const runtime = "nodejs";
@@ -136,8 +137,8 @@ export async function POST(req: NextRequest) {
     } catch (e) {
       console.error("[checkin-verify] folder ensure failed (fallback to root):", e);
     }
-    photoLinks = await Promise.all(
-      listCheckinPhotos(input).map((ref) => claimStagedPhoto(ref.fileId, checkinPhotoBaseName(property.id, receiptId, ref), folderId)),
+    photoLinks = await mapLimit(listCheckinPhotos(input), PHOTO_CLAIM_CONCURRENCY, (ref) =>
+      claimStagedPhoto(ref.fileId, checkinPhotoBaseName(property.id, receiptId, ref), folderId),
     );
   } catch (e) {
     if (e instanceof StagedPhotoError) {
