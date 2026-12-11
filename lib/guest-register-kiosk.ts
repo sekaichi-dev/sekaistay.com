@@ -3,7 +3,8 @@
 // 送信したら画面を空に戻す・旅館業の任意項目（年齢・前泊地・行先地・到着/出発時刻）を必須にする
 // （渋谷区旅館業法施行細則 第7条の記載事項）。T422 = 西新宿access渋谷stay（2026-11-10 保健所の再検査対応）。
 // 363080〜363084 = ARCBLISS 太宰府口 2A・2B・3F・4F・2階まるごと（2026-12-01 蒲原様の玄関タブレット・Toyo 様依頼）。
-export const KIOSK_PROPERTY_IDS: ReadonlySet<string> = new Set(["T422", "363080", "363081", "363082", "363083", "363084"]);
+// 900000018 = Arcadia Urban Retreat 大田 201（萩中・仮 ID のまま名簿の物件マスタに登録・2026-12-12 浦様の室内タブレット・Toyo 様依頼）。
+export const KIOSK_PROPERTY_IDS: ReadonlySet<string> = new Set(["T422", "363080", "363081", "363082", "363083", "363084", "900000018"]);
 
 export function isKioskProperty(propertyId: string | null | undefined): boolean {
   return !!propertyId && KIOSK_PROPERTY_IDS.has(propertyId);
