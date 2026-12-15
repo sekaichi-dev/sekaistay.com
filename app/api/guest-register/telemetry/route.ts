@@ -35,8 +35,10 @@ export async function POST(req: NextRequest) {
     if (notice.notify) {
       const hint = clientFailureHint(clip(body.stage, 40));
       const r = await postToSlack(channel, { text: `宿泊者名簿フォームでゲスト側の失敗\n${line}${hint ? `\n${hint}` : ""}` }).catch((e) => ({ ok: false, error: String(e) }));
-      if (r.ok) notice.markSent();
-      else console.error("[guest-register] telemetry slack failed:", r.error);
+      if (!r.ok) {
+        notice.release();
+        console.error("[guest-register] telemetry slack failed:", r.error);
+      }
     }
   }
   return NextResponse.json({ ok: true });

@@ -800,27 +800,24 @@ export function isTestRegistration(bookingRef: string, userAgent: string): boole
 /**
  * 送るかどうかと、送れたあとに呼ぶ記録。チェックインのフォームは予約リンク以外だと物件 ID を送るので、
  * 鍵に端末（User-Agent）とエラー文も含め「同じ端末の同じ失敗の繰り返し」だけを束ねる（別のゲスト様の失敗は束ねない）。
- * Slack に送れなかったときは記録しない（次の失敗でまた送る）。
+ * 送る前に予約し（同時に届いた同じ失敗を二重に送らない）、Slack に送れなかったら release() で外す（次の失敗でまた送る）。
  */
 export function clientFailureNotice(
   a: { stage: string; bookingRef: string; userAgent: string; message?: string; nowMs?: number },
   env: NodeJS.ProcessEnv = process.env,
   seen: Map<string, string> = failureNoticeSeen,
-): { notify: boolean; markSent: () => void } {
+): { notify: boolean; release: () => void } {
   const noop = () => {};
-  if ((env.REGISTER_FAILURE_BUNDLE ?? "").trim() === "off") return { notify: true, markSent: noop };
-  if (isTestRegistration(a.bookingRef, a.userAgent)) return { notify: false, markSent: noop };
+  if ((env.REGISTER_FAILURE_BUNDLE ?? "").trim() === "off") return { notify: true, release: noop };
+  if (isTestRegistration(a.bookingRef, a.userAgent)) return { notify: false, release: noop };
   const ref = a.bookingRef.trim();
-  if (!ref) return { notify: true, markSent: noop };
+  if (!ref) return { notify: true, release: noop };
   const day = new Date((a.nowMs ?? Date.now()) + 9 * 3_600_000).toISOString().slice(0, 10);
   // 入口は認証が無いので、エラー文・端末まで同じものだけを束ねる（別の失敗を先回りの送信で黙らせない）
   const key = `${ref}|${a.stage}|${(a.message ?? "").slice(0, 120)}|${a.userAgent.slice(0, 200)}`;
-  if (seen.get(key) === day) return { notify: false, markSent: noop };
-  return {
-    notify: true,
-    markSent: () => {
-      if (seen.size > 500) seen.forEach((d, k) => { if (d !== day) seen.delete(k); });
-      if (seen.size <= 2000) seen.set(key, day);
-    },
-  };
+  if (seen.get(key) === day) return { notify: false, release: noop };
+  if (seen.size > 500) seen.forEach((d, k) => { if (d !== day) seen.delete(k); });
+  if (seen.size > 2000) return { notify: true, release: noop };
+  seen.set(key, day);
+  return { notify: true, release: () => { if (seen.get(key) === day) seen.delete(key); } };
 }

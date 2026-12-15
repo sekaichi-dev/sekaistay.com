@@ -514,12 +514,12 @@ test("名簿フォームの失敗通知: 同じ予約・同じ端末・同じ失
   const t = Date.parse("2026-12-05T16:20:00Z");
   const call = (bookingRef: string, o: { stage?: string; nowMs?: number; userAgent?: string; message?: string; env?: NodeJS.ProcessEnv; sent?: boolean } = {}) => {
     const n = clientFailureNotice({ stage: o.stage ?? "submit", bookingRef, userAgent: o.userAgent ?? ua, message: o.message ?? "QR 無効", nowMs: o.nowMs ?? t }, o.env ?? {}, seen);
-    if (n.notify && o.sent !== false) n.markSent();
+    if (n.notify && o.sent === false) n.release();
     return n.notify;
   };
   assert.equal(call("HMK343P4YP", { sent: false }), true);
   assert.equal(call("HMK343P4YP"), true, "前回は送れなかったのでまた出す");
-  assert.equal(call("HMK343P4YP", { nowMs: t + 120_000 }), false);
+  assert.equal(call("HMK343P4YP", { nowMs: t + 120_000 }), false, "送る前に予約しているので同時に届いた 2 件目は出さない");
   assert.equal(call("HMK343P4YP", { stage: "upload" }), true, "段階が違えば別");
   assert.equal(call("HMK343P4YP", { message: "別のエラー" }), true, "エラー文が違えば別");
   assert.equal(call("HMK343P4YP", { userAgent: "Mozilla/5.0 (iPhone) Safari" }), true, "別の端末（同じ物件の別のゲスト様）は別");
