@@ -34,7 +34,10 @@ export async function POST(req: NextRequest) {
     const notice = clientFailureNotice({ stage: clip(body.stage, 40), bookingRef: clip(body.bookingRef, 12), message: clip(body.message, 300), userAgent: req.headers.get("user-agent") || "" });
     if (notice.notify) {
       const hint = clientFailureHint(clip(body.stage, 40));
-      const r = await postToSlack(channel, { text: `宿泊者名簿フォームでゲスト側の失敗\n${line}${hint ? `\n${hint}` : ""}` }).catch((e) => ({ ok: false, error: String(e) }));
+      const text = `宿泊者名簿フォームでゲスト側の失敗\n${line}${hint ? `\n${hint}` : ""}`;
+      // 送信中に重なった同じ失敗は束ねて捨てているので、失敗したら同じ中身で 1 回だけ送り直す
+      let r = await postToSlack(channel, { text }).catch((e) => ({ ok: false, error: String(e) }));
+      if (!r.ok) r = await postToSlack(channel, { text }).catch((e) => ({ ok: false, error: String(e) }));
       if (!r.ok) {
         notice.release();
         console.error("[guest-register] telemetry slack failed:", r.error);
