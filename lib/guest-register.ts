@@ -821,3 +821,9 @@ export function clientFailureNotice(
   seen.set(key, day);
   return { notify: true, release: () => { if (seen.get(key) === day) seen.delete(key); } };
 }
+
+// postToSlack の失敗のうち、送り直してよいもの。timeout は 1 通目が届いている場合があり、ratelimited は送り直しても通らない。
+export function shouldRetrySlackPost(error: string | undefined): boolean {
+  const e = (error ?? "").trim();
+  return e !== "timeout" && e !== "slack error: ratelimited" && e !== "slack error: 429";
+}

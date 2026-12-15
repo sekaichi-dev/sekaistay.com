@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 const {
   calcNights, needsPassport, parseRegisterInput, validateGuests,
   buildMinpakuRows, buildRyokanRows, makeGroupId, sanitizeFilePart, escapeCell,
-  reportPeriodLabel, sanitizeFolderName, NATIONALITIES, MAX_GUESTS, clientFailureNotice,
+  reportPeriodLabel, sanitizeFolderName, NATIONALITIES, MAX_GUESTS, clientFailureNotice, shouldRetrySlackPost,
 } = await import("./guest-register.ts");
 
 test("NATIONALITIES: 網羅リスト（190超・重複なし・最後はその他）", () => {
@@ -530,4 +530,14 @@ test("名簿フォームの失敗通知: 同じ予約・同じ端末・同じ失
   assert.equal(call(""), true, "予約番号が無いものは束ねない");
   assert.equal(call("HMK343P4YP", { nowMs: t + 130_000, env: { REGISTER_FAILURE_BUNDLE: "off" } }), true);
   assert.equal(call("99999999", { env: { REGISTER_FAILURE_BUNDLE: "off" } }), true);
+});
+
+test("名簿フォームの失敗通知の送り直し: timeout と ratelimited は送り直さない（1 通目が届いている・通らない）、それ以外は送り直す", () => {
+  assert.equal(shouldRetrySlackPost("timeout"), false);
+  assert.equal(shouldRetrySlackPost("slack error: ratelimited"), false);
+  assert.equal(shouldRetrySlackPost("slack error: 429"), false);
+  assert.equal(shouldRetrySlackPost("slack error: 500"), true);
+  assert.equal(shouldRetrySlackPost("slack error: internal_error"), true);
+  assert.equal(shouldRetrySlackPost("fetch failed"), true);
+  assert.equal(shouldRetrySlackPost(undefined), true);
 });

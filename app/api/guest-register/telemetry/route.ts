@@ -3,7 +3,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { allowedOrigin, getClientIp, makeRateLimiter } from "@/lib/guest-register-request";
 import { postToSlack } from "@/lib/slack-notify";
-import { clientFailureHint, clientFailureNeedsAction, clientFailureNotice } from "@/lib/guest-register";
+import { clientFailureHint, clientFailureNeedsAction, clientFailureNotice, shouldRetrySlackPost } from "@/lib/guest-register";
 
 export const runtime = "nodejs";
 
@@ -35,9 +35,9 @@ export async function POST(req: NextRequest) {
     if (notice.notify) {
       const hint = clientFailureHint(clip(body.stage, 40));
       const text = `宿泊者名簿フォームでゲスト側の失敗\n${line}${hint ? `\n${hint}` : ""}`;
-      // 送信中に重なった同じ失敗は束ねて捨てているので、失敗したら同じ中身で 1 回だけ送り直す
-      let r = await postToSlack(channel, { text }).catch((e) => ({ ok: false, error: String(e) }));
-      if (!r.ok) r = await postToSlack(channel, { text }).catch((e) => ({ ok: false, error: String(e) }));
+      // 送信中に重なった同じ失敗は束ねて捨てているので、失敗したら同じ中身で 1 回だけ送り直す（timeout・ratelimited は除く）
+      let r: { ok: boolean; error?: string } = await postToSlack(channel, { text }).catch((e) => ({ ok: false, error: String(e) }));
+      if (!r.ok && shouldRetrySlackPost(r.error)) r = await postToSlack(channel, { text }).catch((e) => ({ ok: false, error: String(e) }));
       if (!r.ok) {
         notice.release();
         console.error("[guest-register] telemetry slack failed:", r.error);
