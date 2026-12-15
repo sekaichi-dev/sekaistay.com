@@ -797,21 +797,30 @@ export function isTestRegistration(bookingRef: string, userAgent: string): boole
   return /^9{6,}$/.test(bookingRef.trim()) || /^test/i.test(bookingRef.trim()) || /HeadlessChrome/i.test(userAgent);
 }
 
-export function shouldNotifyClientFailure(
+/**
+ * 送るかどうかと、送れたあとに呼ぶ記録。チェックインのフォームは予約リンク以外だと物件 ID を送るので、
+ * 鍵に端末（User-Agent）とエラー文も含め「同じ端末の同じ失敗の繰り返し」だけを束ねる（別のゲスト様の失敗は束ねない）。
+ * Slack に送れなかったときは記録しない（次の失敗でまた送る）。
+ */
+export function clientFailureNotice(
   a: { stage: string; bookingRef: string; userAgent: string; message?: string; nowMs?: number },
   env: NodeJS.ProcessEnv = process.env,
   seen: Map<string, string> = failureNoticeSeen,
-): boolean {
-  if ((env.REGISTER_FAILURE_BUNDLE ?? "").trim() === "off") return true;
-  if (isTestRegistration(a.bookingRef, a.userAgent)) return false;
+): { notify: boolean; markSent: () => void } {
+  const noop = () => {};
+  if ((env.REGISTER_FAILURE_BUNDLE ?? "").trim() === "off") return { notify: true, markSent: noop };
+  if (isTestRegistration(a.bookingRef, a.userAgent)) return { notify: false, markSent: noop };
   const ref = a.bookingRef.trim();
-  if (!ref) return true;
+  if (!ref) return { notify: true, markSent: noop };
   const day = new Date((a.nowMs ?? Date.now()) + 9 * 3_600_000).toISOString().slice(0, 10);
-  // 入口は認証が無いので、エラー文まで同じものだけを束ねる（別の文の失敗を先回りの送信で黙らせない）
-  const key = `${ref}|${a.stage}|${(a.message ?? "").slice(0, 120)}`;
-  if (seen.get(key) === day) return false;
-  if (seen.size > 500) seen.forEach((d, k) => { if (d !== day) seen.delete(k); });
-  if (seen.size > 2000) return true;
-  seen.set(key, day);
-  return true;
+  // 入口は認証が無いので、エラー文・端末まで同じものだけを束ねる（別の失敗を先回りの送信で黙らせない）
+  const key = `${ref}|${a.stage}|${(a.message ?? "").slice(0, 120)}|${a.userAgent.slice(0, 200)}`;
+  if (seen.get(key) === day) return { notify: false, markSent: noop };
+  return {
+    notify: true,
+    markSent: () => {
+      if (seen.size > 500) seen.forEach((d, k) => { if (d !== day) seen.delete(k); });
+      if (seen.size <= 2000) seen.set(key, day);
+    },
+  };
 }

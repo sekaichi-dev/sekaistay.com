@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 const {
   calcNights, needsPassport, parseRegisterInput, validateGuests,
   buildMinpakuRows, buildRyokanRows, makeGroupId, sanitizeFilePart, escapeCell,
-  reportPeriodLabel, sanitizeFolderName, NATIONALITIES, MAX_GUESTS, shouldNotifyClientFailure,
+  reportPeriodLabel, sanitizeFolderName, NATIONALITIES, MAX_GUESTS, clientFailureNotice,
 } = await import("./guest-register.ts");
 
 test("NATIONALITIES: 網羅リスト（190超・重複なし・最後はその他）", () => {
@@ -508,21 +508,26 @@ test("X 列: 身分証のリンクは末尾に足し、A〜W の並びは変え�
   assert.equal(old[0][23], "");
 });
 
-test("名簿フォームの失敗通知: 同じ予約・同じ段階は 1 日 1 件、テスト予約は出さない（止め方 REGISTER_FAILURE_BUNDLE=off）", () => {
+test("名簿フォームの失敗通知: 同じ予約・同じ端末・同じ失敗は 1 日 1 件、テスト予約は出さない、送れなかったら記録しない（止め方 REGISTER_FAILURE_BUNDLE=off）", () => {
   const seen = new Map<string, string>();
   const ua = "Mozilla/5.0 (Linux; Android 10; K) Chrome/158.0.0.0";
   const t = Date.parse("2026-12-05T16:20:00Z");
-  const call = (bookingRef: string, stage = "submit", nowMs = t, userAgent = ua, env: NodeJS.ProcessEnv = {}) =>
-    shouldNotifyClientFailure({ stage, bookingRef, userAgent, nowMs }, env, seen);
-  assert.equal(call("HMK343P4YP"), true);
-  assert.equal(call("HMK343P4YP", "submit", t + 120_000), false);
-  assert.equal(call("HMK343P4YP", "upload", t + 120_000), true, "段階が違えば別");
-  assert.equal(shouldNotifyClientFailure({ stage: "submit", bookingRef: "HMK343P4YP", userAgent: ua, message: "別のエラー", nowMs: t }, {}, seen), true, "エラー文が違えば別");
-  assert.equal(call("HMK343P4YP", "submit", t + 86_400_000), true, "翌日はまた出す");
+  const call = (bookingRef: string, o: { stage?: string; nowMs?: number; userAgent?: string; message?: string; env?: NodeJS.ProcessEnv; sent?: boolean } = {}) => {
+    const n = clientFailureNotice({ stage: o.stage ?? "submit", bookingRef, userAgent: o.userAgent ?? ua, message: o.message ?? "QR 無効", nowMs: o.nowMs ?? t }, o.env ?? {}, seen);
+    if (n.notify && o.sent !== false) n.markSent();
+    return n.notify;
+  };
+  assert.equal(call("HMK343P4YP", { sent: false }), true);
+  assert.equal(call("HMK343P4YP"), true, "前回は送れなかったのでまた出す");
+  assert.equal(call("HMK343P4YP", { nowMs: t + 120_000 }), false);
+  assert.equal(call("HMK343P4YP", { stage: "upload" }), true, "段階が違えば別");
+  assert.equal(call("HMK343P4YP", { message: "別のエラー" }), true, "エラー文が違えば別");
+  assert.equal(call("HMK343P4YP", { userAgent: "Mozilla/5.0 (iPhone) Safari" }), true, "別の端末（同じ物件の別のゲスト様）は別");
+  assert.equal(call("HMK343P4YP", { nowMs: t + 86_400_000 }), true, "翌日はまた出す");
   assert.equal(call("99999999"), false);
-  assert.equal(call("ABC", "submit", t, "Mozilla/5.0 HeadlessChrome/147"), false);
+  assert.equal(call("ABC", { userAgent: "Mozilla/5.0 HeadlessChrome/147" }), false);
   assert.equal(call(""), true);
   assert.equal(call(""), true, "予約番号が無いものは束ねない");
-  assert.equal(call("HMK343P4YP", "submit", t + 130_000, ua, { REGISTER_FAILURE_BUNDLE: "off" }), true);
-  assert.equal(call("99999999", "submit", t, ua, { REGISTER_FAILURE_BUNDLE: "off" }), true);
+  assert.equal(call("HMK343P4YP", { nowMs: t + 130_000, env: { REGISTER_FAILURE_BUNDLE: "off" } }), true);
+  assert.equal(call("99999999", { env: { REGISTER_FAILURE_BUNDLE: "off" } }), true);
 });
