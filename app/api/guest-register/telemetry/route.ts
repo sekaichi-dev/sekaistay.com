@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
   if (
     channel &&
     clientFailureNeedsAction(clip(body.stage, 40)) &&
-    shouldNotifyClientFailure({ stage: clip(body.stage, 40), bookingRef: clip(body.bookingRef, 12), userAgent: req.headers.get("user-agent") || "" })
+    shouldNotifyClientFailure({ stage: clip(body.stage, 40), bookingRef: clip(body.bookingRef, 12), message: clip(body.message, 300), userAgent: req.headers.get("user-agent") || "" })
   ) {
     const hint = clientFailureHint(clip(body.stage, 40));
     const r = await postToSlack(channel, { text: `宿泊者名簿フォームでゲスト側の失敗\n${line}${hint ? `\n${hint}` : ""}` }).catch((e) => ({ ok: false, error: String(e) }));

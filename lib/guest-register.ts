@@ -789,7 +789,7 @@ export function sanitizeFilePart(s: string): string {
 
 // 名簿フォームの失敗の Slack 通知を、同じ予約・同じ段階では 1 日 1 件に束ね、テスト予約を除く（2026-12-16「人に届く通知を減らす」）。
 // 12/6 は同じ予約で 2 分に 4 通、12/2 はテスト予約（99999999・自動ブラウザ）が 3 通出ていた。記録（Vercel ログ）は全件残す。
-// 束ねの記憶はサーバーの中だけ（再起動・別の実行環境では忘れて 1 件多く出る＝黙る側には倒れない）。予約番号が無い失敗は束ねない。
+// 束ねの記憶はサーバーの中だけ（再起動・別の実行環境では忘れて 1 件多く出る＝黙る側には倒れない）。予約番号が無い失敗・記憶があふれたときは束ねない。
 // 止め方: REGISTER_FAILURE_BUNDLE=off
 const failureNoticeSeen = new Map<string, string>();
 
@@ -798,7 +798,7 @@ export function isTestRegistration(bookingRef: string, userAgent: string): boole
 }
 
 export function shouldNotifyClientFailure(
-  a: { stage: string; bookingRef: string; userAgent: string; nowMs?: number },
+  a: { stage: string; bookingRef: string; userAgent: string; message?: string; nowMs?: number },
   env: NodeJS.ProcessEnv = process.env,
   seen: Map<string, string> = failureNoticeSeen,
 ): boolean {
@@ -807,9 +807,11 @@ export function shouldNotifyClientFailure(
   const ref = a.bookingRef.trim();
   if (!ref) return true;
   const day = new Date((a.nowMs ?? Date.now()) + 9 * 3_600_000).toISOString().slice(0, 10);
-  const key = `${ref}|${a.stage}`;
+  // 入口は認証が無いので、エラー文まで同じものだけを束ねる（別の文の失敗を先回りの送信で黙らせない）
+  const key = `${ref}|${a.stage}|${(a.message ?? "").slice(0, 120)}`;
   if (seen.get(key) === day) return false;
-  if (seen.size > 500) seen.clear();
+  if (seen.size > 500) seen.forEach((d, k) => { if (d !== day) seen.delete(k); });
+  if (seen.size > 2000) return true;
   seen.set(key, day);
   return true;
 }

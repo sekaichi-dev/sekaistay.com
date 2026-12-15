@@ -517,6 +517,7 @@ test("名簿フォームの失敗通知: 同じ予約・同じ段階は 1 日 1 
   assert.equal(call("HMK343P4YP"), true);
   assert.equal(call("HMK343P4YP", "submit", t + 120_000), false);
   assert.equal(call("HMK343P4YP", "upload", t + 120_000), true, "段階が違えば別");
+  assert.equal(shouldNotifyClientFailure({ stage: "submit", bookingRef: "HMK343P4YP", userAgent: ua, message: "別のエラー", nowMs: t }, {}, seen), true, "エラー文が違えば別");
   assert.equal(call("HMK343P4YP", "submit", t + 86_400_000), true, "翌日はまた出す");
   assert.equal(call("99999999"), false);
   assert.equal(call("ABC", "submit", t, "Mozilla/5.0 HeadlessChrome/147"), false);
