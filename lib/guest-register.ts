@@ -786,3 +786,45 @@ export async function fetchProperties(): Promise<Property[]> {
 export function sanitizeFilePart(s: string): string {
   return s.replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 40) || "guest";
 }
+
+// 名簿フォームの失敗の Slack 通知を、同じ予約・同じ段階では 1 日 1 件に束ね、テスト予約を除く（2026-12-16「人に届く通知を減らす」）。
+// 12/6 は同じ予約で 2 分に 4 通、12/2 はテスト予約（99999999・自動ブラウザ）が 3 通出ていた。記録（Vercel ログ）は全件残す。
+// 束ねの記憶はサーバーの中だけ（再起動・別の実行環境では忘れて 1 件多く出る＝黙る側には倒れない）。予約番号が無い失敗・記憶があふれたときは束ねない。
+// 止め方: REGISTER_FAILURE_BUNDLE=off
+const failureNoticeSeen = new Map<string, string>();
+
+export function isTestRegistration(bookingRef: string, userAgent: string): boolean {
+  return /^9{6,}$/.test(bookingRef.trim()) || /^test/i.test(bookingRef.trim()) || /HeadlessChrome/i.test(userAgent);
+}
+
+/**
+ * 送るかどうかと、送れたあとに呼ぶ記録。チェックインのフォームは予約リンク以外だと物件 ID を送るので、
+ * 鍵に端末（User-Agent）とエラー文も含め「同じ端末の同じ失敗の繰り返し」だけを束ねる（別のゲスト様の失敗は束ねない）。
+ * 送る前に予約し（同時に届いた同じ失敗を二重に送らない）、Slack に送れなかったら release() で外す（次の失敗でまた送る）。
+ */
+export function clientFailureNotice(
+  a: { stage: string; bookingRef: string; userAgent: string; message?: string; nowMs?: number },
+  env: NodeJS.ProcessEnv = process.env,
+  seen: Map<string, string> = failureNoticeSeen,
+): { notify: boolean; release: () => void } {
+  const noop = () => {};
+  if ((env.REGISTER_FAILURE_BUNDLE ?? "").trim() === "off") return { notify: true, release: noop };
+  if (isTestRegistration(a.bookingRef, a.userAgent)) return { notify: false, release: noop };
+  const ref = a.bookingRef.trim();
+  if (!ref) return { notify: true, release: noop };
+  const day = new Date((a.nowMs ?? Date.now()) + 9 * 3_600_000).toISOString().slice(0, 10);
+  // 入口は認証が無いので、エラー文・端末まで同じものだけを束ねる（別の失敗を先回りの送信で黙らせない）
+  const key = `${ref}|${a.stage}|${(a.message ?? "").slice(0, 120)}|${a.userAgent.slice(0, 200)}`;
+  if (seen.get(key) === day) return { notify: false, release: noop };
+  if (seen.size > 500) seen.forEach((d, k) => { if (d !== day) seen.delete(k); });
+  if (seen.size > 2000) return { notify: true, release: noop };
+  seen.set(key, day);
+  return { notify: true, release: () => { if (seen.get(key) === day) seen.delete(key); } };
+}
+
+// postToSlack の失敗のうち、送り直してよいもの。timeout は 1 通目が届いている場合があり、ratelimited は送り直しても通らない。
+export function shouldRetrySlackPost(error: string | undefined): boolean {
+  const e = (error ?? "").trim();
+  // slack error: 2xx は HTTP は通ったが本文の読み取り中に打ち切られたもの（1 通目が届いている）
+  return e !== "timeout" && e !== "slack error: ratelimited" && e !== "slack error: 429" && !/^slack error: 2\d\d$/.test(e);
+}

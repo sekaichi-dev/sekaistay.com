@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 const {
   calcNights, needsPassport, parseRegisterInput, validateGuests,
   buildMinpakuRows, buildRyokanRows, makeGroupId, sanitizeFilePart, escapeCell,
-  reportPeriodLabel, sanitizeFolderName, NATIONALITIES, MAX_GUESTS,
+  reportPeriodLabel, sanitizeFolderName, NATIONALITIES, MAX_GUESTS, clientFailureNotice, shouldRetrySlackPost,
 } = await import("./guest-register.ts");
 
 test("NATIONALITIES: 網羅リスト（190超・重複なし・最後はその他）", () => {
@@ -506,4 +506,39 @@ test("X 列: 身分証のリンクは末尾に足し、A〜W の並びは変え�
   const old = buildMinpakuRows(parseRegisterInput(input()).input! as never, property() as never, "G-1", [null], [null], "x");
   assert.equal(old[0].length, 24);
   assert.equal(old[0][23], "");
+});
+
+test("名簿フォームの失敗通知: 同じ予約・同じ端末・同じ失敗は 1 日 1 件、テスト予約は出さない、送れなかったら記録しない（止め方 REGISTER_FAILURE_BUNDLE=off）", () => {
+  const seen = new Map<string, string>();
+  const ua = "Mozilla/5.0 (Linux; Android 10; K) Chrome/158.0.0.0";
+  const t = Date.parse("2026-12-05T16:20:00Z");
+  const call = (bookingRef: string, o: { stage?: string; nowMs?: number; userAgent?: string; message?: string; env?: NodeJS.ProcessEnv; sent?: boolean } = {}) => {
+    const n = clientFailureNotice({ stage: o.stage ?? "submit", bookingRef, userAgent: o.userAgent ?? ua, message: o.message ?? "QR 無効", nowMs: o.nowMs ?? t }, o.env ?? {}, seen);
+    if (n.notify && o.sent === false) n.release();
+    return n.notify;
+  };
+  assert.equal(call("HMK343P4YP", { sent: false }), true);
+  assert.equal(call("HMK343P4YP"), true, "前回は送れなかったのでまた出す");
+  assert.equal(call("HMK343P4YP", { nowMs: t + 120_000 }), false, "送る前に予約しているので同時に届いた 2 件目は出さない");
+  assert.equal(call("HMK343P4YP", { stage: "upload" }), true, "段階が違えば別");
+  assert.equal(call("HMK343P4YP", { message: "別のエラー" }), true, "エラー文が違えば別");
+  assert.equal(call("HMK343P4YP", { userAgent: "Mozilla/5.0 (iPhone) Safari" }), true, "別の端末（同じ物件の別のゲスト様）は別");
+  assert.equal(call("HMK343P4YP", { nowMs: t + 86_400_000 }), true, "翌日はまた出す");
+  assert.equal(call("99999999"), false);
+  assert.equal(call("ABC", { userAgent: "Mozilla/5.0 HeadlessChrome/147" }), false);
+  assert.equal(call(""), true);
+  assert.equal(call(""), true, "予約番号が無いものは束ねない");
+  assert.equal(call("HMK343P4YP", { nowMs: t + 130_000, env: { REGISTER_FAILURE_BUNDLE: "off" } }), true);
+  assert.equal(call("99999999", { env: { REGISTER_FAILURE_BUNDLE: "off" } }), true);
+});
+
+test("名簿フォームの失敗通知の送り直し: timeout と ratelimited は送り直さない（1 通目が届いている・通らない）、それ以外は送り直す", () => {
+  assert.equal(shouldRetrySlackPost("timeout"), false);
+  assert.equal(shouldRetrySlackPost("slack error: ratelimited"), false);
+  assert.equal(shouldRetrySlackPost("slack error: 429"), false);
+  assert.equal(shouldRetrySlackPost("slack error: 200"), false, "本文の読み取り中に打ち切られた（届いている）");
+  assert.equal(shouldRetrySlackPost("slack error: 500"), true);
+  assert.equal(shouldRetrySlackPost("slack error: internal_error"), true);
+  assert.equal(shouldRetrySlackPost("fetch failed"), true);
+  assert.equal(shouldRetrySlackPost(undefined), true);
 });
