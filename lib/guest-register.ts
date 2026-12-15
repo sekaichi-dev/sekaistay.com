@@ -825,5 +825,6 @@ export function clientFailureNotice(
 // postToSlack の失敗のうち、送り直してよいもの。timeout は 1 通目が届いている場合があり、ratelimited は送り直しても通らない。
 export function shouldRetrySlackPost(error: string | undefined): boolean {
   const e = (error ?? "").trim();
-  return e !== "timeout" && e !== "slack error: ratelimited" && e !== "slack error: 429";
+  // slack error: 2xx は HTTP は通ったが本文の読み取り中に打ち切られたもの（1 通目が届いている）
+  return e !== "timeout" && e !== "slack error: ratelimited" && e !== "slack error: 429" && !/^slack error: 2\d\d$/.test(e);
 }

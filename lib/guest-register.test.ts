@@ -536,6 +536,7 @@ test("名簿フォームの失敗通知の送り直し: timeout と ratelimited 
   assert.equal(shouldRetrySlackPost("timeout"), false);
   assert.equal(shouldRetrySlackPost("slack error: ratelimited"), false);
   assert.equal(shouldRetrySlackPost("slack error: 429"), false);
+  assert.equal(shouldRetrySlackPost("slack error: 200"), false, "本文の読み取り中に打ち切られた（届いている）");
   assert.equal(shouldRetrySlackPost("slack error: 500"), true);
   assert.equal(shouldRetrySlackPost("slack error: internal_error"), true);
   assert.equal(shouldRetrySlackPost("fetch failed"), true);
