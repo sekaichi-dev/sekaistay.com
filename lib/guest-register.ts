@@ -786,3 +786,30 @@ export async function fetchProperties(): Promise<Property[]> {
 export function sanitizeFilePart(s: string): string {
   return s.replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 40) || "guest";
 }
+
+// 名簿フォームの失敗の Slack 通知を、同じ予約・同じ段階では 1 日 1 件に束ね、テスト予約を除く（2026-12-16「人に届く通知を減らす」）。
+// 12/6 は同じ予約で 2 分に 4 通、12/2 はテスト予約（99999999・自動ブラウザ）が 3 通出ていた。記録（Vercel ログ）は全件残す。
+// 束ねの記憶はサーバーの中だけ（再起動・別の実行環境では忘れて 1 件多く出る＝黙る側には倒れない）。予約番号が無い失敗は束ねない。
+// 止め方: REGISTER_FAILURE_BUNDLE=off
+const failureNoticeSeen = new Map<string, string>();
+
+export function isTestRegistration(bookingRef: string, userAgent: string): boolean {
+  return /^9{6,}$/.test(bookingRef.trim()) || /^test/i.test(bookingRef.trim()) || /HeadlessChrome/i.test(userAgent);
+}
+
+export function shouldNotifyClientFailure(
+  a: { stage: string; bookingRef: string; userAgent: string; nowMs?: number },
+  env: NodeJS.ProcessEnv = process.env,
+  seen: Map<string, string> = failureNoticeSeen,
+): boolean {
+  if ((env.REGISTER_FAILURE_BUNDLE ?? "").trim() === "off") return true;
+  if (isTestRegistration(a.bookingRef, a.userAgent)) return false;
+  const ref = a.bookingRef.trim();
+  if (!ref) return true;
+  const day = new Date((a.nowMs ?? Date.now()) + 9 * 3_600_000).toISOString().slice(0, 10);
+  const key = `${ref}|${a.stage}`;
+  if (seen.get(key) === day) return false;
+  if (seen.size > 500) seen.clear();
+  seen.set(key, day);
+  return true;
+}

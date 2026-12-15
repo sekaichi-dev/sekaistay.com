@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 const {
   calcNights, needsPassport, parseRegisterInput, validateGuests,
   buildMinpakuRows, buildRyokanRows, makeGroupId, sanitizeFilePart, escapeCell,
-  reportPeriodLabel, sanitizeFolderName, NATIONALITIES, MAX_GUESTS,
+  reportPeriodLabel, sanitizeFolderName, NATIONALITIES, MAX_GUESTS, shouldNotifyClientFailure,
 } = await import("./guest-register.ts");
 
 test("NATIONALITIES: 網羅リスト（190超・重複なし・最後はその他）", () => {
@@ -506,4 +506,22 @@ test("X 列: 身分証のリンクは末尾に足し、A〜W の並びは変え�
   const old = buildMinpakuRows(parseRegisterInput(input()).input! as never, property() as never, "G-1", [null], [null], "x");
   assert.equal(old[0].length, 24);
   assert.equal(old[0][23], "");
+});
+
+test("名簿フォームの失敗通知: 同じ予約・同じ段階は 1 日 1 件、テスト予約は出さない（止め方 REGISTER_FAILURE_BUNDLE=off）", () => {
+  const seen = new Map<string, string>();
+  const ua = "Mozilla/5.0 (Linux; Android 10; K) Chrome/158.0.0.0";
+  const t = Date.parse("2026-12-05T16:20:00Z");
+  const call = (bookingRef: string, stage = "submit", nowMs = t, userAgent = ua, env: NodeJS.ProcessEnv = {}) =>
+    shouldNotifyClientFailure({ stage, bookingRef, userAgent, nowMs }, env, seen);
+  assert.equal(call("HMK343P4YP"), true);
+  assert.equal(call("HMK343P4YP", "submit", t + 120_000), false);
+  assert.equal(call("HMK343P4YP", "upload", t + 120_000), true, "段階が違えば別");
+  assert.equal(call("HMK343P4YP", "submit", t + 86_400_000), true, "翌日はまた出す");
+  assert.equal(call("99999999"), false);
+  assert.equal(call("ABC", "submit", t, "Mozilla/5.0 HeadlessChrome/147"), false);
+  assert.equal(call(""), true);
+  assert.equal(call(""), true, "予約番号が無いものは束ねない");
+  assert.equal(call("HMK343P4YP", "submit", t + 130_000, ua, { REGISTER_FAILURE_BUNDLE: "off" }), true);
+  assert.equal(call("99999999", "submit", t, ua, { REGISTER_FAILURE_BUNDLE: "off" }), true);
 });
