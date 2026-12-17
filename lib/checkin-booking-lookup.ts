@@ -1,7 +1,7 @@
 // 本人確認の送信から「いま物件に滞在している予約」を名簿スプシで探す（2026-12-06・ゲストに予約番号を入れさせない）。
 // 名簿の行に物件 ID の列は無いので、物件マスタの物件名（Q 列）で照合する。1 名 1 行なので予約番号（無ければ受付ID）で 1 予約にまとめる。
 //   民泊用   : B=受付ID J=チェックイン日 L=チェックアウト日 Q=物件名 U=予約番号（lib/guest-register.ts buildMinpakuRows）
-//   旅館業用 : B=チェックイン日 N=チェックアウト「日 時刻」（時刻の入力が無い行は空） P=備考（「受付ID: G-…」を含む） Q=物件名 U=予約番号（buildRyokanRows）
+//   旅館業用 : B=チェックイン日 N=チェックアウト「日 時刻」（時刻の入力が無い行は日だけ・2026-12-17 より前は空） P=備考（「受付ID: G-…」を含む） Q=物件名 U=予約番号（buildRyokanRows）
 // 予約の情報はサーバーの中だけで使い、画面・応答には出さない。
 
 import type { PropertyType } from "./guest-register.ts";
@@ -10,7 +10,7 @@ export interface RosterStay {
   propertyName: string;
   /** yyyy-mm-dd */
   checkin: string;
-  /** yyyy-mm-dd。旅館業用で退室時刻の入力が無い行は ""（退室日不明） */
+  /** yyyy-mm-dd。旅館業用で退室時刻の入力が無い古い行は ""（退室日不明） */
   checkout: string;
   /** 予約番号（`b:` は外す）。無ければ "" */
   booking: string;

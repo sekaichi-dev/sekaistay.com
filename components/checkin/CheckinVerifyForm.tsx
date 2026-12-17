@@ -19,10 +19,10 @@ import { MAX_GUESTS } from "@/lib/guest-register-limits";
 import { compressImage, readIntoMemory, reportFailure, uploadPhoto } from "@/components/guest-register/photo-upload";
 import { CHECKIN_INVALID_RETRY_MS, CHECKIN_KIOSK_BACK_SEC, kioskBackTick, shouldAutoBack, shouldRetryInvalid, shouldRetryWithGeo } from "@/lib/checkin-kiosk";
 
-type Lang = "ja" | "en" | "ko" | "zh";
-type Kind = "selfie" | "passport";
+export type Lang = "ja" | "en" | "ko" | "zh";
+export type Kind = "selfie" | "passport";
 
-const T: Record<Lang, {
+export const T: Record<Lang, {
   label: string; title: string; property: string; lead: string;
   leadLink: string; geoNote: string; errGeo: string; errGeoEntry: string;
   stepBooking: string; bookingRef: string;
@@ -165,7 +165,7 @@ const T: Record<Lang, {
   },
 };
 
-interface Shot { fileId: string; previewUrl: string; method: "camera" | "file" }
+export interface Shot { fileId: string; previewUrl: string; method: "camera" | "file" }
 
 interface GuestForm {
   /** 不変の宿泊者 ID。写真の保存完了を「どの宿泊者に付けるか」はこの ID で決める（添字だと保存中の削除で別人に付く・Codex P1） */
@@ -176,12 +176,12 @@ interface GuestForm {
   passport: Shot | null;
 }
 
-interface Geo { status: "ok" | "denied" | "unavailable"; lat?: number; lng?: number; accuracy?: number }
+export interface Geo { status: "ok" | "denied" | "unavailable"; lat?: number; lng?: number; accuracy?: number }
 
 let nextGuestId = 1;
 const emptyGuest = (): GuestForm => ({ id: nextGuestId++, name: "", jaResident: null, selfie: null, passport: null });
 
-function detectLang(): Lang {
+export function detectLang(): Lang {
   const l = (typeof navigator !== "undefined" ? navigator.language : "ja").toLowerCase();
   if (l.startsWith("ja")) return "ja";
   if (l.startsWith("ko")) return "ko";
@@ -189,14 +189,14 @@ function detectLang(): Lang {
   return "en";
 }
 
-function hasCameraApi(): boolean {
+export function hasCameraApi(): boolean {
   return typeof navigator !== "undefined" && !!navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function";
 }
 
 // 位置情報は 1 回だけ。getCurrentPosition の timeout は許可ダイアログの待ち時間を含まないので、
 // 別のタイマーで待ちを打ち切る。QR は 10 秒で「取得不可」として送信を進める（任意）。
 // リンクは距離を判定するので高精度・キャッシュなしで取り、屋内の測位に時間がかかる分 20 秒待つ
-function getGeo(required: boolean): Promise<Geo> {
+export function getGeo(required: boolean): Promise<Geo> {
   const waitMs = required ? 20_000 : 10_000;
   return new Promise((resolve) => {
     if (typeof navigator === "undefined" || !navigator.geolocation) return resolve({ status: "unavailable" });
@@ -216,7 +216,7 @@ function getGeo(required: boolean): Promise<Geo> {
 }
 
 /** 画面内カメラ。ライブ映像をそのまま canvas に写して JPEG にする（ファイル選択を経由しない＝カメラロールから選べない）。 */
-function CameraCapture({ kind, t, onCapture, onClose }: { kind: Kind; t: (typeof T)[Lang]; onCapture: (file: File) => void; onClose: () => void }) {
+export function CameraCapture({ kind, t, onCapture, onClose }: { kind: Kind; t: (typeof T)[Lang]; onCapture: (file: File) => void; onClose: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   // 撮影は 1 セッション 1 回だけ採用する。閉じた後や 2 回目以降の toBlob 完了は捨てる（連打・閉じた後の上書き防止・Codex P2）
@@ -307,7 +307,8 @@ function CameraCapture({ kind, t, onCapture, onClose }: { kind: Kind; t: (typeof
 const inputCls = "w-full rounded-switch-md border border-switch-stone-border bg-white px-3.5 py-3 text-[16px] text-switch-charcoal placeholder:text-switch-stone-text-disabled focus:outline-none focus:border-switch-teal focus:ring-2 focus:ring-switch-teal/20 transition-colors";
 const labelCls = "block text-[13px] font-semibold text-switch-charcoal mb-1.5";
 
-export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId?: string; propertyName?: string; propertyNameEn?: string; bookingId?: string; geoRequired?: boolean }) {
+export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId?: string; propertyName?: string; propertyNameEn?: string; bookingId?: string; geoRequired?: boolean; initialLang?: Lang }) {
+  const { initialLang } = props;
   const [lang, setLang] = useState<Lang>("ja");
   // 予約ごとのリンクから来た（予約は決まっている・位置情報が必須）
   const viaLink = !!props.bookingId;
@@ -315,7 +316,7 @@ export default function CheckinVerifyForm(props: { invalid?: boolean; propertyId
   const viaGeo = !viaLink && !!props.geoRequired;
   const geoRequired = viaLink || viaGeo;
   const via = viaLink ? "link" : viaGeo ? "geo" : "qr";
-  useEffect(() => { setLang(detectLang()); }, []);
+  useEffect(() => { setLang(initialLang ?? detectLang()); }, [initialLang]);
   const t = T[lang];
 
   const [guests, setGuests] = useState<GuestForm[]>([emptyGuest()]);

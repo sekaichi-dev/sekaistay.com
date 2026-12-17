@@ -354,7 +354,9 @@ export function buildRyokanRows(
     escapeCell(g.prevStay),
     escapeCell(g.nextDest),
     input.checkinTime ? `${formatDateSlash(input.checkin)} ${input.checkinTime}` : "",
-    input.checkoutTime ? `${formatDateSlash(input.checkout)} ${input.checkoutTime}` : "",
+    // 退室時刻の入力が無くても退室日は必ず書く（空だと滞在中の予約を特定できない）。N 列は日時の書式なので、
+    // 日付のまま入れると「0:00」と出て深夜の退室に見える → 先頭のアポストロフィで文字として入れる
+    input.checkoutTime ? `${formatDateSlash(input.checkout)} ${input.checkoutTime}` : `'${formatDateSlash(input.checkout)}`,
     "",
     escapeCell([input.note, `受付ID: ${groupId}`].filter(Boolean).join("｜")),
     property.name,
