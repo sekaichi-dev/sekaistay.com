@@ -9,6 +9,8 @@ import { resolveCurrentBooking, rosterLookupRanges, rosterStaysFromRanges, type 
 import type { PropertyType } from "./guest-register.ts";
 
 /** 対象の端末（物件 ID）→ 名簿で登録者を探す物件 ID。
+ *  ⚠️ 室内の印は掲示用の QR と同じ鍵から作る。QR を掲示・配布している物件を足すと、過去に QR を読んだ人のスマホから
+ *  後の組の伏せ字の一覧が見えるので足さない（ARCBLISS は QR の掲示が無く、鍵は備え付けの端末だけにある・2026-12-05 確認）。
  *  2A・2B の端末は「2階まるごと」（363084）の予約の方も使うので、両方の名簿を見る（両方に滞在中の予約があれば決めない） */
 const ROSTER_CONFIRM: Readonly<Record<string, readonly string[]>> = {
   "363080": ["363080", "363084"],

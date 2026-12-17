@@ -292,10 +292,10 @@ export default function CheckinTablet(props: { propertyId: string; propertyName:
           <button type="button" onClick={goStart} disabled={submitting} aria-label={t.home} className="shrink-0 p-1 -m-1">
             <img src="/images/switch/logo-lockup.png" alt="SEKAI STAY" className="h-[22px] w-auto invert" />
           </button>
-          <div className="inline-flex rounded-pill border border-white/25 overflow-hidden text-[12px] font-semibold tracking-wide">
+          <div className="inline-flex rounded-pill border border-white/25 overflow-hidden text-[11px] sm:text-[12px] font-semibold sm:tracking-wide">
             {(Object.keys(T) as Lang[]).map((l) => (
               <button key={l} type="button" onClick={() => setLang(l)}
-                className={`px-2.5 py-1.5 text-center whitespace-nowrap transition-colors ${lang === l ? "bg-white text-switch-charcoal" : "text-white/70 hover:text-white"}`}>
+                className={`px-2 sm:px-2.5 py-1.5 text-center whitespace-nowrap transition-colors ${lang === l ? "bg-white text-switch-charcoal" : "text-white/70 hover:text-white"}`}>
                 {T[l].label}
               </button>
             ))}
