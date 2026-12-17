@@ -542,3 +542,12 @@ test("名簿フォームの失敗通知の送り直し: timeout と ratelimited 
   assert.equal(shouldRetrySlackPost("fetch failed"), true);
   assert.equal(shouldRetrySlackPost(undefined), true);
 });
+
+test("buildRyokanRows: 退室日（N 列）は時刻の入力が無くても必ず入る（日付だけのときは文字として書き 0:00 を出さない）", () => {
+  const prop: import("./guest-register.ts").Property = { id: "r1", name: "テスト荘", nameEn: "", type: "旅館業", licenseNo: "", active: true };
+  const parsed = (o: Record<string, unknown>) => parseRegisterInput(input(o)).input!;
+  const cell = (o: Record<string, unknown>) => buildRyokanRows(parsed(o), prop, "G-261210-AAAA", [null], [null], "x")[0][13];
+  const slash = parsed({}).checkout.replaceAll("-", "/");
+  assert.equal(cell({ checkoutTime: "" }), `'${slash}`);
+  assert.equal(cell({ checkoutTime: "10:00" }), `${slash} 10:00`);
+});

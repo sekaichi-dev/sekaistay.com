@@ -5,15 +5,13 @@
 // 室内 QR・位置情報のみはゲストに予約を入力させない（2026-12-06）。受信時刻（JST）にその物件に滞在中の予約を名簿から探して予約番号の列に入れる。
 // 見つからない・決まらない・読めないときは空のまま受け、備考に「要確認」を残す（受付は止めない）。予約の情報は応答に出さない。
 import { NextRequest, NextResponse } from "next/server";
+import { batchGetSheetValues, fetchProperties } from "@/lib/guest-register";
 import {
-  appendSheetRows, batchGetSheetValues, claimStagedPhoto, ensurePassportFolder, fetchProperties, nowJstString, sanitizeFilePart, StagedPhotoError,
-} from "@/lib/guest-register";
-import {
-  BOOKING_AUTO_FOUND_NOTE, BOOKING_AUTO_NONE_NOTE, CHECKIN_COOKIE, CHECKIN_SHEET_RANGE, buildCheckinRows, checkinPhotoBaseName, decideCheckinEntry, checkinSecretsFromEnv, geoDistance, listCheckinPhotos,
+  BOOKING_AUTO_FOUND_NOTE, BOOKING_AUTO_NONE_NOTE, CHECKIN_COOKIE, decideCheckinEntry, checkinSecretsFromEnv, geoDistance,
   makeCheckinReceiptId, parseCheckinInput, readCheckinAccess,
 } from "@/lib/checkin-verify";
 import { allowedOrigin, getClientIp, makeRateLimiter } from "@/lib/guest-register-request";
-import { PHOTO_CLAIM_CONCURRENCY, mapLimit } from "@/lib/guest-register-limits";
+import { saveCheckin } from "@/lib/checkin-record";
 import { resolveCurrentBooking, rosterLookupRanges, rosterStaysFromRanges } from "@/lib/checkin-booking-lookup";
 
 export const runtime = "nodejs";
@@ -124,38 +122,8 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const receiptId = makeCheckinReceiptId();
-  const receivedAt = nowJstString();
-  const periodDate = input.arrivalDate || todayJstIso();
-  const bookingLabel = `本人確認_${input.bookingRef || sanitizeFilePart(input.lastName || input.guests[0].name)}`;
+  const saved = await saveCheckin(input, property, access.via, bookingNote, input.arrivalDate || todayJstIso());
+  if (!saved.ok) return NextResponse.json({ error: ERR[saved.reason] }, { status: saved.reason === "photoRead" ? 400 : 500 });
 
-  let photoLinks: string[];
-  try {
-    let folderId: string | undefined;
-    try {
-      folderId = await ensurePassportFolder(periodDate, property.name, bookingLabel);
-    } catch (e) {
-      console.error("[checkin-verify] folder ensure failed (fallback to root):", e);
-    }
-    photoLinks = await mapLimit(listCheckinPhotos(input), PHOTO_CLAIM_CONCURRENCY, (ref) =>
-      claimStagedPhoto(ref.fileId, checkinPhotoBaseName(property.id, receiptId, ref), folderId),
-    );
-  } catch (e) {
-    if (e instanceof StagedPhotoError) {
-      console.error("[checkin-verify] staged photo rejected:", e.message);
-      return NextResponse.json({ error: ERR.photoRead }, { status: 400 });
-    }
-    console.error("[checkin-verify] drive claim failed:", e);
-    return NextResponse.json({ error: ERR.photoUpload }, { status: 500 });
-  }
-
-  try {
-    // RAW: ゲスト入力（姓）を含むので数式として解釈させない
-    await appendSheetRows(CHECKIN_SHEET_RANGE, buildCheckinRows(input, property, receiptId, photoLinks, receivedAt, access.via, bookingNote), "RAW");
-  } catch (e) {
-    console.error("[checkin-verify] sheets append failed:", e);
-    return NextResponse.json({ error: ERR.record }, { status: 500 });
-  }
-
-  return NextResponse.json({ ok: true, receiptId });
+  return NextResponse.json({ ok: true, receiptId: saved.receiptId });
 }

@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import CheckinVerifyForm from "@/components/checkin/CheckinVerifyForm";
+import CheckinTablet from "@/components/checkin/CheckinTablet";
 import { fetchProperties } from "@/lib/guest-register";
 import { CHECKIN_COOKIE, checkinSecretsFromEnv, readCheckinAccess } from "@/lib/checkin-verify";
+import { isRosterConfirmProperty } from "@/lib/checkin-roster-confirm";
 
 // 撮影ページ。鍵は URL でなく /c/<物件ID> が置いた httpOnly Cookie から読む（室内 QR・予約ごとのリンク）。
 // Cookie が無い・合わないときは、物件の位置（物件マスタ G・H 列）があれば「位置情報のみ」の入口としてフォームを出す
@@ -31,6 +33,10 @@ export default async function CheckinPage({ params }: { params: { propertyId: st
 
   const hasPlace = property?.lat !== undefined && property?.lng !== undefined;
   if (!property || ((!access || access.via === "link") && !hasPlace)) return <CheckinVerifyForm invalid />;
+  // 室内の印（Cookie）が有効な端末だけ「登録の確認と撮影だけ」の画面にする。予約リンク・位置情報のみの入口では登録者の一覧を出さない
+  if (access?.via === "qr" && isRosterConfirmProperty(property.id)) {
+    return <CheckinTablet propertyId={property.id} propertyName={property.name} propertyNameEn={property.nameEn} />;
+  }
   return (
     <CheckinVerifyForm
       propertyId={property.id}
