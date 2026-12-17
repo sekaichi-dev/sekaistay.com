@@ -115,7 +115,8 @@ export function currentRegistrants(rows: readonly RosterGuest[], names: readonly
     const key = nameKey(r.name);
     if (!key) continue;
     const prev = people.get(key);
-    people.set(key, { name: r.name, abroad: prev && prev.abroad !== r.abroad ? null : r.abroad });
+    // 一度食い違った（null）人は、後の行がそろっていても分からないままにする
+    people.set(key, { name: r.name, abroad: prev && (prev.abroad === null || prev.abroad !== r.abroad) ? null : r.abroad });
   }
   const list = Array.from(people.entries());
   const masked = maskNames(list.map(([, p]) => p.name));

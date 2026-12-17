@@ -108,6 +108,13 @@ test("登録し直した同じ人は 1 人にまとめ、居住地が食い違�
   assert.deepEqual(r.registrants.map((x) => [x.masked, x.abroad]), [["T*** Y*****", null], ["S*** L**", false]]);
 });
 
+test("居住地が一度食い違った人は、3 行目以降がそろっていても分からない扱いのまま", () => {
+  for (const order of [[true, false, false], [false, true, true], [null, false, false]]) {
+    const r = run(order.map((abroad) => row("TARO YAMADA", { abroad })));
+    assert.ok(r.ok && r.registrants.length === 1 && r.registrants[0].abroad === null, String(order));
+  }
+});
+
 test("ref は予約・端末・秘密ごとに変わり、画面に渡す値に氏名・予約番号・受付ID・日程が入らない", () => {
   const r = run([row("TARO YAMADA", { abroad: true })]);
   const other = run([row("TARO YAMADA", { booking: "90000005" })]);
