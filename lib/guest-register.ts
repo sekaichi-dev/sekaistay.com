@@ -18,6 +18,7 @@ import { MAX_GUESTS } from "./guest-register-limits.ts";
 import {
   isExtraPrecheckinProperty, parseBirthDate, parsePrecheckin, precheckinCells, type PrecheckinInput,
 } from "./guest-register-precheckin.ts";
+import { isOrdinanceProperty, ordinanceRoomName } from "./guest-register-ordinance.ts";
 
 export const NATIONALITIES: readonly string[] = ALL_NATIONALITY_JA;
 
@@ -59,7 +60,7 @@ export interface GuestInput {
   idPhotoFileId?: string;
   idPhotoMethod?: CaptureMethod;
   idPhotoAgeSec?: number;
-  /** 生年月日 yyyy-mm-dd（追加の事前ヒアリング対象物件だけ・それ以外は常に ""） */
+  /** 生年月日 yyyy-mm-dd（追加の事前ヒアリング・条例の記載事項の対象物件だけ・それ以外は無し） */
   birthDate?: string;
 }
 
@@ -201,7 +202,7 @@ export function parseRegisterInput(raw: unknown): { input?: RegisterInput; error
       ...(isKioskProperty(propertyId) && g.jaResident === true
         ? { idPhotoFileId: driveIdOrEmpty(g.idPhotoFileId), idPhotoMethod: captureMethodOf(g.idPhotoMethod), idPhotoAgeSec: ageSecOf(g.idPhotoAgeSec) }
         : { idPhotoFileId: "", idPhotoMethod: "" as CaptureMethod, idPhotoAgeSec: -1 }),
-      ...(extra ? { birthDate: parseBirthDate(g.birthDate) } : {}),
+      ...(extra || isOrdinanceProperty(propertyId) ? { birthDate: parseBirthDate(g.birthDate) } : {}),
     });
   }
   const entry: EntryKind = r.entry === "fixed-url" || r.entry === "list" ? r.entry : "";
@@ -293,9 +294,11 @@ export function entryCell(entry: EntryKind | undefined, propertyId: string): str
   return "";
 }
 
-// 追加の事前ヒアリング対象物件だけ Y〜AC（生年月日・職業・駐車場の利用・車種・宿泊目的）を足す。対象外は A〜X のまま
+// 追加の事前ヒアリング対象物件だけ Y〜AC（生年月日・職業・駐車場の利用・車種・宿泊目的）、条例の記載事項の対象物件は
+// Y（生年月日）だけを足す。対象外は A〜X のまま
 function extraCells(input: RegisterInput, property: Property, g: GuestInput): string[] {
-  return isExtraPrecheckinProperty(property.id) ? precheckinCells(g, input.precheckin, escapeCell) : [];
+  if (isExtraPrecheckinProperty(property.id)) return precheckinCells(g, input.precheckin, escapeCell);
+  return isOrdinanceProperty(property.id) ? [(g.birthDate || "").replaceAll("-", "/")] : [];
 }
 
 // 民泊用タブ A〜X列（1名1行・U=予約番号・V=撮影方法・W=入力端末・X=身分証）。定期報告の式が参照するのは A(届出番号) H(国籍) J(開始日) L(終了日)。
@@ -357,7 +360,7 @@ export function buildRyokanRows(
     // 退室時刻の入力が無くても退室日は必ず書く（空だと滞在中の予約を特定できない）。N 列は日時の書式なので、
     // 日付のまま入れると「0:00」と出て深夜の退室に見える → 先頭のアポストロフィで文字として入れる
     input.checkoutTime ? `${formatDateSlash(input.checkout)} ${input.checkoutTime}` : `'${formatDateSlash(input.checkout)}`,
-    "",
+    ordinanceRoomName(property.id), // O 列「室名」
     escapeCell([input.note, `受付ID: ${groupId}`].filter(Boolean).join("｜")),
     property.name,
     photoLinks[i] || "",

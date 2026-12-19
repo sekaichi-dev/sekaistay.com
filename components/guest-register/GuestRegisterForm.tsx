@@ -25,6 +25,7 @@ import { isKioskProperty, resolveLockedProperty } from "@/lib/guest-register-kio
 import {
   blankPrecheckin, isExtraPrecheckinProperty, lockedStayDates, PURPOSE_VALUES, type PrecheckinInput,
 } from "@/lib/guest-register-precheckin";
+import { isOrdinanceProperty, missingOrdinanceField } from "@/lib/guest-register-ordinance";
 import { blankRegisterFields, emptyGuest, hasEnteredData, kioskIdleTick, needsKioskIdPhoto, photoAgeSec, type GuestForm } from "@/lib/guest-register-form-state";
 
 
@@ -422,6 +423,9 @@ export default function GuestRegisterForm() {
   const ac = kiosk ? "off" : undefined;
   // オーナー様が出迎えのために事前ヒアリングを求める物件: 生年月日・性別・到着時刻・駐車場を必須に（職業・宿泊目的は任意）
   const extra = isExtraPrecheckinProperty(property?.id);
+  // 条例で記載事項が増える物件: 生年月日・到着/出発時刻・（国外居住は）前泊地・行先地を必須に
+  const ordinance = isOrdinanceProperty(property?.id);
+  const timesRequired = kiosk || ordinance;
   const showOccupation = property?.type === "民泊" || extra;
   const occupationRequired = property?.type === "民泊";
   const datesLocked = extra && datesFromLink && !!checkin && !!checkout;
@@ -562,6 +566,15 @@ export default function GuestRegisterForm() {
         if (!g.photoFileId) return t.errPhoto(who);
       }
     }
+    if (ordinance) {
+      const m = missingOrdinanceField({ checkinTime, checkoutTime, guests });
+      const who = m?.guest === undefined ? "" : guestLabels[m.guest];
+      if (m?.field === "checkinTime") return t.errCheckinTime;
+      if (m?.field === "checkoutTime") return t.errCheckoutTime;
+      if (m?.field === "birthDate") return t.errBirthDate(who);
+      if (m?.field === "prevStay") return t.errPrevStay(who);
+      if (m?.field === "nextDest") return t.errNextDest(who);
+    }
     if (extra) {
       if (!pre.parking) return t.errParking;
       if (pre.parking === "あり" && !pre.carModel.trim()) return t.errCarModel;
@@ -612,7 +625,7 @@ export default function GuestRegisterForm() {
           idPhotoFileId: needsKioskIdPhoto(kiosk, g) ? g.idPhotoFileId : "",
           idPhotoMethod: needsKioskIdPhoto(kiosk, g) ? g.idPhotoMethod : "",
           idPhotoAgeSec: needsKioskIdPhoto(kiosk, g) ? g.idPhotoAgeSec : -1,
-          ...(extra ? { birthDate: g.birthDate } : {}),
+          ...(extra || ordinance ? { birthDate: g.birthDate } : {}),
         })),
         ...(extra ? { precheckin: pre } : {}),
         // 画面をどう開いたか（?p= で施設が固定 / 一覧から選択）。名簿の W 列に残す記録（申告であって証明ではない）
@@ -755,13 +768,13 @@ export default function GuestRegisterForm() {
     </>
   ) : (
     <>
-      <label htmlFor="gr-checkin-time" className={labelCls}>{t.checkinTime}{kiosk ? requiredMark : <span className="whitespace-nowrap font-normal text-switch-gray-mid">{t.timeOptional}</span>}</label>
+      <label htmlFor="gr-checkin-time" className={labelCls}>{t.checkinTime}{timesRequired ? requiredMark : <span className="whitespace-nowrap font-normal text-switch-gray-mid">{t.timeOptional}</span>}</label>
       <input id="gr-checkin-time" type="time" value={checkinTime} onChange={(e) => setCheckinTime(e.target.value)} className={dateTimeCls} />
     </>
   );
   const checkoutTimeField = (
     <>
-      <label htmlFor="gr-checkout-time" className={labelCls}><span className="whitespace-nowrap text-[12px] tracking-tight sm:text-[13px] sm:tracking-normal">{t.checkoutTime}</span>{kiosk ? requiredMark : <span className="whitespace-nowrap font-normal text-switch-gray-mid">{t.timeOptional}</span>}</label>
+      <label htmlFor="gr-checkout-time" className={labelCls}><span className="whitespace-nowrap text-[12px] tracking-tight sm:text-[13px] sm:tracking-normal">{t.checkoutTime}</span>{timesRequired ? requiredMark : <span className="whitespace-nowrap font-normal text-switch-gray-mid">{t.timeOptional}</span>}</label>
       <input id="gr-checkout-time" type="time" value={checkoutTime} onChange={(e) => setCheckoutTime(e.target.value)} className={dateTimeCls} />
     </>
   );
@@ -1122,6 +1135,30 @@ export default function GuestRegisterForm() {
                       </div>
                       )}
 
+                      {ordinance && !extra && (
+                        <div>
+                          <label htmlFor={`gr-birth-${i}`} className={labelCls}>{t.birthDate}{requiredMark}</label>
+                          <input id={`gr-birth-${i}`} type="date" value={g.birthDate} min="1900-01-01" max={new Date().toISOString().slice(0, 10)}
+                            onChange={(e) => updateGuest(i, { birthDate: e.target.value })} className={dateTimeCls} />
+                        </div>
+                      )}
+
+                      {/* 必須になる人（国外居住）には、折りたたみの「任意」欄でなくここに出す */}
+                      {ordinance && g.jaResident === false && (
+                        <div className="grid sm:grid-cols-2 gap-4">
+                          <div>
+                            <label htmlFor={`gr-prev-${i}`} className={labelCls}>{t.prevStay}{requiredMark}</label>
+                            <input id={`gr-prev-${i}`} type="text" value={g.prevStay} maxLength={100} placeholder={t.prevStayPh}
+                              onChange={(e) => updateGuest(i, { prevStay: e.target.value })} className={inputCls} />
+                          </div>
+                          <div>
+                            <label htmlFor={`gr-next-${i}`} className={labelCls}>{t.nextDest}{requiredMark}</label>
+                            <input id={`gr-next-${i}`} type="text" value={g.nextDest} maxLength={100} placeholder={t.nextDestPh}
+                              onChange={(e) => updateGuest(i, { nextDest: e.target.value })} className={inputCls} />
+                          </div>
+                        </div>
+                      )}
+
                       {extra && (
                         <div className="grid grid-cols-2 gap-3 sm:gap-4 items-end [&>*]:min-w-0">
                           <div>
@@ -1213,6 +1250,7 @@ export default function GuestRegisterForm() {
                               <input type="text" autoComplete={ac} autoCorrect={ac} spellCheck={kiosk ? false : undefined} inputMode="numeric" value={g.age} maxLength={10}
                                 onChange={(e) => updateGuest(i, { age: e.target.value })} className={inputCls} />
                             </div>
+                            {!(ordinance && g.jaResident === false) && (<>
                             <div>
                               <label className={labelCls}>{t.prevStay}{kiosk && requiredMark}</label>
                               <input type="text" autoComplete={ac} autoCorrect={ac} spellCheck={kiosk ? false : undefined} value={g.prevStay} maxLength={100} placeholder={t.prevStayPh}
@@ -1223,6 +1261,7 @@ export default function GuestRegisterForm() {
                               <input type="text" autoComplete={ac} autoCorrect={ac} spellCheck={kiosk ? false : undefined} value={g.nextDest} maxLength={100} placeholder={t.nextDestPh}
                                 onChange={(e) => updateGuest(i, { nextDest: e.target.value })} className={inputCls} />
                             </div>
+                            </>)}
                           </div>
                         </details>
                       )}
