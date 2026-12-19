@@ -7,6 +7,7 @@ import {
 import { allowedOrigin, getClientIp, makeRateLimiter } from "@/lib/guest-register-request";
 import { PHOTO_CLAIM_CONCURRENCY, mapLimit } from "@/lib/guest-register-limits";
 import { isExtraPrecheckinProperty, validatePrecheckin } from "@/lib/guest-register-precheckin";
+import { isOrdinanceProperty, validateOrdinance } from "@/lib/guest-register-ordinance";
 
 // 写真はここには来ない。ブラウザが /photo-session の URL へ直接置いた Drive ファイル ID だけを受け取り、
 // 検証して名簿フォルダへ移す（送信本体は小さな JSON なので Vercel の 4.5MB 上限に当たらない）。
@@ -68,6 +69,20 @@ export async function POST(req: NextRequest) {
   if (isExtraPrecheckinProperty(property.id)) {
     const precheckinError = validatePrecheckin(input);
     if (precheckinError) return NextResponse.json({ error: precheckinError }, { status: 400 });
+  }
+
+  // 条例で記載事項が増える物件は生年月日・到着/出発時刻・（国内住所なしは）前泊地・行先地も必須
+  if (isOrdinanceProperty(property.id)) {
+    // 室名・前泊地などの列は旅館業用タブにしか無い。物件マスタの形態が違うと黙って欠けるので受け付けない
+    if (property.type !== "旅館業") {
+      console.error(`[guest-register] property ${property.id} needs 旅館業 columns but 物件マスタ type is ${property.type}`);
+      return NextResponse.json(
+        { error: "この施設は現在受付できません。運営までご連絡ください / This property is not accepting registrations." },
+        { status: 400 },
+      );
+    }
+    const ordinanceError = validateOrdinance(input);
+    if (ordinanceError) return NextResponse.json({ error: ordinanceError }, { status: 400 });
   }
 
   const photoError = validatePhotos(input);
